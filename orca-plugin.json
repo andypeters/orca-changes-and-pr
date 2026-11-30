@@ -1,0 +1,98 @@
+{
+  "manifestVersion": 2,
+  "id": "changes-and-pr-sidebar",
+  "name": "Changes and PR",
+  "version": "0.1.0",
+  "description": "Local changes, diffs and GitHub pull request status for the focused worktree, with push, pull, merge and PR actions, and an agent of your choice for the rest.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.282"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "changes-and-pr-sidebar",
+        "title": "Changes and PR",
+        "icon": {
+          "path": "M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M13 6h3a2 2 0 0 1 2 2v7 M11 18H8a2 2 0 0 1 -2 -2V9 M15 9l-3 -3l3 -3 M9 21l3 -3l-3 -3",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "src/panel.ts",
+        "ui": "html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "agent",
+        "title": "Default agent",
+        "description": "Agent actions run this agent unless the panel's Agents view picks a different agent or model for them.",
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex",
+          "opencode",
+          "copilot",
+          "cursor",
+          "droid",
+          "kiro",
+          "qwen-code"
+        ],
+        "enumLabels": [
+          "Claude Code",
+          "Codex",
+          "OpenCode",
+          "GitHub Copilot",
+          "Cursor",
+          "Droid",
+          "Kiro",
+          "Qwen Code"
+        ],
+        "default": "claude"
+      },
+      {
+        "key": "linearWorkspace",
+        "title": "Linear workspace",
+        "description": "The part after linear.app/ in your Linear URLs, such as acme for linear.app/acme. Lets the header link a Linear issue key found in the branch name.",
+        "type": "string",
+        "default": "",
+        "maxLength": 60,
+        "placeholder": "acme"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "terminal:send"
+    }
+  ]
+}
