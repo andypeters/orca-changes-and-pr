@@ -1,6 +1,6 @@
 # Changes and PR
 
-One Orca sidebar tab for local changes and your GitHub PR. See what you’ve changed, what’s pushed, and what needs attention.
+One Orca sidebar tab for Git changes and your GitHub PR. See what you’ve changed, what’s pushed, and what needs attention.
 
 ![Changes and PR for Orca, with the workspace header above Local and Remote.](assets/cover.png)
 
@@ -12,7 +12,7 @@ Requires **Orca 1.4.282+ on macOS** and **Git 2.38+**. For GitHub checks and pul
 2. Use the release URL below.
 
    ```text
-   https://github.com/andypeters/orca-changes-and-pr#v0.2.0
+   https://github.com/andypeters/orca-changes-and-pr#v0.3.0
    ```
 
 3. Review and approve the requested access, then open **Changes and PR** from the plugin picker in the right sidebar.
@@ -41,7 +41,7 @@ Screenshots use sample data.
 
 - The plugin runs as a trusted worker. It uses local Git and your signed-in GitHub CLI. Actions that change your branch or PR start from the panel controls.
 - Agent actions require an agent Orca can launch, such as Claude Code or Codex. The activity footer reads and replies only in sessions the panel starts.
-- The panel works with local Git worktrees on macOS.
+- The macOS panel reads worktrees on this Mac and verified macOS or Linux worktrees on SSH and paired Orca hosts. The owning host needs Node.js 18+ and Git for remote reads, and its own signed-in `gh` for PR data. The panel shows remote Git and PR data in read-only mode. Use **Refresh remote workspace** to read it on demand.
 
 <details>
 <summary>Develop and release</summary>
@@ -52,6 +52,8 @@ orca plugin dev load .
 npm test
 npm run typecheck
 ```
+
+[Changelog](changelog.md)
 
 Bump the version in `orca-plugin.json` in a pull request. The Release workflow tags and publishes the new version when that change reaches `main`.
 

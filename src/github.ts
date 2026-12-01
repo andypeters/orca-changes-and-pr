@@ -78,6 +78,18 @@ export async function pullRequest(cwd: string, override: string): Promise<PullRe
   }
   return pr;
 }
+export async function readPullRequest(cwd: string, override: string) {
+  try {
+    return { pr: await pullRequest(cwd, override) };
+  } catch (error) {
+    const prError = error instanceof Error ? error.message : String(error);
+    if (!/no pull requests found/i.test(prError)) return { prError };
+    // A branch with no PR can still have its own GitHub Actions runs.
+    try { return { prError, runs: await branchRuns(cwd) }; }
+    catch (error) { return { prError, runsError: error instanceof Error ? error.message : String(error) }; }
+  }
+}
+
 // Steps of one GitHub Actions job, for an expanded check row. The job is named by its github.com details URL.
 export function jobFromUrl(url: string) {
   const m = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([\w.-]{1,100})\/actions\/runs\/(\d{1,20})\/job\/(\d{1,20})(?:[/?#].*)?$/.exec(url);

@@ -1,15 +1,17 @@
 import type { OrcaWorkerApi } from "orca/worker";
 import type { Target, Snapshot, FileChange, TargetProblem, AgentRequest, Operation, Session, SessionState, SyncKind, PrHint } from "./protocol";
+import { createHash } from "node:crypto";
 import { realpath, access, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROUTE_GROUPS, groupOf, resolveRoutes, discoverAgents, modelLabel, withModel, MODEL_FLAG_AGENTS } from "./agents";
 import { changes, patch, safePath, git, run, prBranch, tracking, operation } from "./git";
-import { pullRequest, jobSteps, branchRuns } from "./github";
+import { pullRequest, jobSteps, readPullRequest } from "./github";
 import { checkState, checkTone } from "./view";
 import { command } from "./git";
 import { normalize, branchTitle } from "./title";
+import { remoteTarget, readRemote } from "./remote";
 
 class TargetError extends Error {
   constructor(readonly problem: TargetProblem, message: string) { super(message); }
@@ -238,17 +240,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Right after a reload Orca can briefly report a focused id its list doesn't have yet; read the list once more.
     if (!list.workspaces.some(w => w.id === context.workspaceId)) list = await orca.host.call("workspace.list");
     const row = list.workspaces.find(w => w.id === context.workspaceId);
-    if (!row) {
-      // A workspace on a paired host (such as another Mac) can be focused here without appearing in this machine's
-      // list. Its id ends in its path; if that path doesn't exist on this machine, say it's remote, not missing.
-      const path = context.workspaceId.split("::")[1];
-      if (path && path.startsWith("/") && !(await access(path).then(() => true, () => false))) throw new TargetError("remote", "The focused workspace is on another machine (" + path + ")");
-      throw new TargetError("unresolved", "The focused workspace was not found in Orca's workspace list");
+    if ((row && row.kind !== "worktree") || context.workspaceId.startsWith("folder:")) {
+      throw new TargetError("folder", "The focused workspace is a folder, not a Git worktree");
     }
-    // A folder workspace may have no project, so check the kind before the project id.
-    if (row.kind !== "worktree") throw new TargetError("folder", "The focused workspace is a folder, not a Git worktree");
+    if (row?.hostId !== "local") {
+      let remote: Target | null;
+      try { remote = await remoteTarget(context.workspaceId, row?.hostId ?? undefined, row?.path); }
+      catch (error) { throw new TargetError("remote", message(error)); }
+      if (remote) return remote;
+      throw new TargetError(row?.hostId ? "remote" : "unresolved", "Orca could not verify a route to the focused workspace");
+    }
     if (!row.projectId) throw new TargetError("unresolved", "The focused workspace has no project in Orca's workspace list");
-    if (row.hostId !== "local") throw new TargetError("remote", "The focused workspace is on " + (row.hostId || "an unknown host"));
     if (process.platform !== "darwin") throw new TargetError("platform", "Only macOS is supported");
     let path: string, top: string;
     try {
@@ -261,50 +263,61 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (top !== path) throw new TargetError("not-git", "The workspace folder is not the root of a Git worktree");
     return { id: row.id, projectId: row.projectId, hostId: row.hostId, path, name: row.name };
   }
-  async function validate(expected: Target) {
+  async function validate(expected: Target, readOnly = false) {
     const current = await target();
     if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error("Workspace changed; refresh and try again");
+    if (current.address && !readOnly) throw new Error("This action is available in the remote workspace’s own Orca session");
     return current;
   }
-  const key = (t: Target) => JSON.stringify([t.id, t.hostId, t.path]);
+  const key = (t: Target) => JSON.stringify([t.id, t.hostId, t.path, t.address]);
+  const overrideKey = (t: Target) => t.address ?
+    "remote-pr:" + createHash("sha256").update(JSON.stringify([t.hostId, t.id])).digest("hex") :
+    "pr:" + t.id;
+  const remoteReadAt = new Map<string, number>();
   orca.panels.handle("snapshot", async ({ pr, force }) => {
     let t: Target;
     try { t = await target(); } catch (error) { return { target: null, error: message(error), problem: error instanceof TargetError ? error.problem : "not-git" }; }
     const k = key(t) + (pr ? ":pr" : ":git");
+    if (t.address && !force && Date.now() - (remoteReadAt.get(k) || 0) < (pr ? 60000 : 30000)) {
+      const previous = cache.get(key(t));
+      if (previous) return JSON.parse(JSON.stringify({ ...previous, target: t })) as Snapshot;
+    }
     if (pending.has(k)) return pending.get(k)!;
     const task = (async () => {
       const previous = cache.get(key(t));
       const result: Snapshot = { ...previous, target: t };
-      result.override = String(await orca.storage.get("pr:" + t.id) || "");
+      result.override = String(await orca.storage.get(overrideKey(t)) || "");
       if (pr) {
         if (!force && result.pr && Date.now() - result.pr.at < 60000) return JSON.parse(JSON.stringify(result)) as Snapshot;
         try {
-          const next = await pullRequest(t.path, result.override);
-          if (next.threadError && result.pr?.url === next.url && result.pr.threads !== undefined) {
-            next.threadError += " (last known count: " + result.pr.threads + ")";
+          const next = t.address ? await readRemote(t, { kind: "pr", override: result.override }) :
+            await readPullRequest(t.path, result.override);
+          if (next.pr) {
+            if (next.pr.threadError && result.pr?.url === next.pr.url && result.pr.threads !== undefined) {
+              next.pr.threadError += " (last known count: " + result.pr.threads + ")";
+            }
+            result.pr = next.pr;
+            delete result.prError;
+            delete result.runs; delete result.runsSha; delete result.runsBranch; delete result.runsError;
+          } else {
+            result.prError = next.prError;
+            if (/no pull requests found/i.test(next.prError)) {
+              delete result.pr;
+              result.runs = next.runs?.checks;
+              result.runsSha = next.runs?.sha;
+              result.runsBranch = next.runs?.branch;
+              result.runsError = next.runsError;
+            }
           }
-          result.pr = next; delete result.prError;
-          delete result.runs; delete result.runsSha; delete result.runsBranch; delete result.runsError;
-        } catch (error) {
-          result.prError = message(error);
-          // No PR yet: show the branch's own GitHub Actions runs on the Remote tab instead. Other failures keep the
-          // last PR as stale data.
-          if (/no pull requests found/i.test(result.prError)) {
-            delete result.pr;
-            try {
-              const r = await branchRuns(t.path);
-              if (r) { result.runs = r.checks; result.runsSha = r.sha; result.runsBranch = r.branch; delete result.runsError; }
-              else { delete result.runs; delete result.runsSha; delete result.runsBranch; }
-            } catch (e) { result.runsError = message(e); }
-          }
-        }
+        } catch (error) { result.prError = message(error); }
       } else {
-        try { result.changes = await changes(t.path); delete result.gitError; }
+        try { result.changes = t.address ? await readRemote(t, { kind: "changes" }) : await changes(t.path); delete result.gitError; }
         catch (error) { result.gitError = message(error); }
       }
       const latest = cache.get(key(t));
       const merged = pr ? { ...latest, target: t, override: result.override, pr: result.pr, prError: result.prError, runs: result.runs, runsSha: result.runsSha, runsBranch: result.runsBranch, runsError: result.runsError } : { ...latest, target: t, override: result.override, changes: result.changes, gitError: result.gitError };
       cache.set(key(t), merged);
+      if (t.address) remoteReadAt.set(k, Date.now());
       return JSON.parse(JSON.stringify(merged)) as Snapshot;
     })();
     pending.set(k, task);
@@ -317,7 +330,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (prIndex && Date.now() - prIndex.at < 60000) return { prs: prIndex.prs };
     prIndexPending ||= (async () => {
       const { workspaces } = await orca.host.call("workspace.list");
-      const rows = workspaces.filter(w => w.kind === "worktree" && w.branch && (w.hostId === "local" || w.hostId === null) && w.path.startsWith("/"));
+      const rows = workspaces.filter(w => w.kind === "worktree" && w.branch && w.hostId === "local" && w.path.startsWith("/"));
       const byProject = new Map<string, typeof rows>();
       for (const w of rows) { const k = w.projectId || w.path; byProject.set(k, [...(byProject.get(k) || []), w]); }
       const prs: Record<string, PrHint> = {};
@@ -343,8 +356,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     const snapshot = await changes(t.path);
     if (!snapshot.files.some(f => f.path === file.path && f.group === file.group && f.status === file.status && f.oldPath === file.oldPath)) throw new Error("File changed; refresh and select it again");
   }
-  orca.panels.handle("patch", async ({ target: t, file }) => { await validateFile(t, file); return patch(t.path, file); });
-  orca.panels.handle("open", async ({ target: t, file }) => {
+  orca.panels.handle("patch", async ({ target: expected, file }) => {
+    const t = await validate(expected, true);
+    if (t.address) return readRemote(t, { kind: "patch", file });
+    await validateFile(t, file);
+    return patch(t.path, file);
+  });
+  orca.panels.handle("open", async ({ target: expected, file }) => {
+    const t = await validate(expected, true);
+    if (t.address) {
+      await readRemote(t, { kind: "open", file });
+      await validate(t, true);
+      return orca.host.call("editor.open", { workspaceId: t.id, path: file.path });
+    }
     await validateFile(t, file);
     if (file.status === "D") throw new Error("Deleted files cannot be opened");
     // safePath checks the file stays inside the worktree and isn't a symlink; editor.open itself takes the workspace-relative path.
@@ -536,11 +560,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   });
   // Steps of a GitHub Actions job, fetched when a check row is expanded. Only jobs listed in this workspace's PR.
   orca.panels.handle("steps", async ({ target: expected, url }) => {
-    const t = await validate(expected);
+    const t = await validate(expected, true);
     const s = cache.get(key(t));
     const known = [...(s?.pr?.statusCheckRollup || []), ...(s?.runs || [])].some(c => c.detailsUrl === url);
     if (!known) throw new Error("That check isn't on this workspace's pull request; refresh and try again");
-    return { steps: await jobSteps(t.path, url) };
+    return { steps: t.address ? await readRemote(t, { kind: "steps", url }) : await jobSteps(t.path, url) };
   });
   // Merge only after the person confirmed in the panel. Re-reads the PR for this workspace so a stale click can't
   // merge a different PR, targets it by URL so gh leaves the local branch alone, and pins the head commit the panel
@@ -666,8 +690,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   // so fetch the same avatar (small, cached per owner) and hand it to the panel as a data URL.
   const avatars = new Map<string, string | null>();
   orca.panels.handle("projectIcon", async ({ target: expected }) => {
-    const t = await validate(expected);
-    const remote = (await git(t.path, ["remote", "get-url", "origin"]).catch(() => "")).trim();
+    const t = await validate(expected, true);
+    const remote = t.address ? cache.get(key(t))?.changes?.repoUrl || "" :
+      (await git(t.path, ["remote", "get-url", "origin"]).catch(() => "")).trim();
     const owner = /github\.com[:/]([A-Za-z0-9-]{1,39})\//.exec(remote)?.[1];
     if (!owner) return { dataUrl: null };
     if (!avatars.has(owner)) {
@@ -724,9 +749,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { name: result.name };
   });
   orca.panels.handle("configure", async ({ target: t, url }) => {
-    await validate(t);
+    await validate(t, true);
     if (url && !/^https:\/\/github.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(url)) throw new Error("Enter a github.com pull request URL or leave empty");
-    await orca.storage.set("pr:" + t.id, url);
+    await orca.storage.set(overrideKey(t), url);
     cache.delete(key(t));
     return { ok: true as const };
   });

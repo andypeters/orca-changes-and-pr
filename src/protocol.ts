@@ -1,5 +1,5 @@
 export type FileChange = { group: string; path: string; oldPath?: string; status: string; added?: string; deleted?: string };
-export type Target = { id: string; projectId: string; hostId: string; path: string; name: string };
+export type Target = { id: string; projectId: string; hostId: string; path: string; name: string; address?: { environment: string; worktree: string } };
 // files: uncommitted entries (Staged, Unstaged, Untracked) then Committed entries since `base` (empty when none was found).
 // conflicts: files that would conflict if `base` were merged into HEAD (undefined when not checked); operation: what
 // left conflicted files in the worktree, when any are.
