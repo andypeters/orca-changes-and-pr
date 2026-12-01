@@ -595,6 +595,31 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { ok: false, summary };
     }
   });
+  // Edit the PR title from the card: gh pr edit --title in the worker, no agent, with the same re-read as Close PR.
+  orca.panels.handle("editPrTitle", async ({ target: expected, pr, title: raw }) => {
+    const t = await validate(expected);
+    const title = String(raw || "").replace(/\s+/g, " ").trim().slice(0, 256);
+    if (!title) throw new Error("The title can't be empty");
+    const override = String(await orca.storage.get("pr:" + t.id) || "");
+    const selector = override || await prBranch(t.path);
+    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state"], t.path)) as { number: number; url: string; state: string };
+    if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
+    if (current.state !== "OPEN") throw new Error("Pull request #" + pr + " is no longer open");
+    const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: "Rename #" + pr, startedAt: Date.now(), state: "working" };
+    await remember(t.id, r);
+    try {
+      const result = await run("gh", ["pr", "edit", current.url, "--title", title], t.path, { timeout: 60000 });
+      const output = result.stdout + result.stderr, ok = result.code === 0;
+      const summary = ok ? "Renamed #" + pr : (output.trim().split("\n").filter(Boolean).pop() || "gh pr edit failed").slice(0, 200);
+      await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr edit " + pr + " --title" + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
+      cache.delete(key(t));
+      return { ok, summary };
+    } catch (error) {
+      const summary = message(error);
+      await remember(t.id, { ...r, state: "failed", endedAt: Date.now(), lines: ["$ gh pr edit " + pr + " --title", "✗ " + summary] });
+      return { ok: false, summary };
+    }
+  });
   // Delete Workspace, after the person confirmed: no agent. Re-reads the PR (it must be merged), refuses uncommitted
   // changes or commits the merged PR doesn't contain, then removes the worktree with Orca's own CLI (no plugin API for
   // it yet), running the repo's archive hooks; a failed hook blocks the removal. --delete-branch only deletes the local branch when Orca can prove it's merged; the remote branch is kept.

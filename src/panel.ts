@@ -32,11 +32,14 @@ svg { flex: none; display: block; }
 .t-line .rename-btn, .t-line .auto-btn { opacity: 0; width: 20px; height: 20px; flex: none; }
 .t-line:hover .auto-btn, .t-line:focus-within .auto-btn { opacity: 1; }
 .t-line:hover .rename-btn, .t-line:focus-within .rename-btn { opacity: 1; }
+.prcard-title.t-line { display: flex; align-items: flex-start; gap: 4px; }
+.prcard-title.t-line .rename-btn { margin-top: -1px; }
 .rename-form { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .rename-form input { flex: 1; min-width: 0; height: 24px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--orca-input); background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); color: var(--orca-foreground); font: inherit; font-size: 13px; font-weight: 600; }
 .rename-form input:focus { outline: 1px solid var(--orca-ring); }
 .rename-form .save { flex: none; height: 24px; padding: 0 10px; border-radius: 6px; background: var(--orca-foreground); color: var(--orca-background); font-size: 12px; font-weight: 500; }
 .rename-form .save:disabled { opacity: 0.5; }
+.pr-title-form input { font-weight: 400; font-size: 12.5px; }
 /* Branch icon: neutral for now; reserved for a branch or worktree status colour later. */
 .branch-status { opacity: 0.85; margin: 0 1px; }
 .pr-chip { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); }
@@ -406,6 +409,7 @@ img.cm-av { object-fit: cover; background: none; }
 .ck-sum.ck-empty { cursor: default; }
 .ck-sum.ck-empty:hover { background: none; }
 .ck-sum.ck-empty .chev { visibility: hidden; }
+.desc-body { margin: 0; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
 .ck-explain { padding: 8px 12px 10px 33px; border-bottom: 1px solid var(--orca-border); font-size: 12px; line-height: 1.5; color: var(--orca-muted-foreground); }
 .ck-sum .ck-status { margin-left: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-sum .ck-link { margin-left: auto; flex: none; }
@@ -510,7 +514,7 @@ let filter = "all";
 const closedFolders = new Set<string>();
 const closedSections = new Set<string>();
 let checksExpanded: boolean | null = null;
-let commentsOpen = false, commentFilter: "all" | "humans" | "bots" = "all";
+let descriptionOpen = false, commentsOpen = false, commentFilter: "all" | "humans" | "bots" = "all";
 // Tabs under the pull request card: Local (changes), Remote (conflicts and GitHub checks), Reviews. Remembered in storage.
 type Tab = "local" | "remote";
 let tab: Tab = "local";
@@ -518,16 +522,17 @@ let tab: Tab = "local";
 // workspace. A workspace seen for the first time starts with Comments and both Commits lists collapsed. Individual
 // check rows always start collapsed.
 let sectionsFor = "";
-function saveSections() { if (sectionsFor) void orca.storage.set("sections:" + sectionsFor, { closed: [...closedSections], commits: [...openCommitSections], checks: checksExpanded, comments: commentsOpen, commentFilter }).catch(() => undefined); }
+function saveSections() { if (sectionsFor) void orca.storage.set("sections:" + sectionsFor, { closed: [...closedSections], commits: [...openCommitSections], checks: checksExpanded, description: descriptionOpen, comments: commentsOpen, commentFilter }).catch(() => undefined); }
 function loadSections(id: string) {
   sectionsFor = id;
-  closedSections.clear(); openCommitSections.clear(); checksExpanded = null; commentsOpen = false; commentFilter = "all";
+  closedSections.clear(); openCommitSections.clear(); checksExpanded = null; descriptionOpen = false; commentsOpen = false; commentFilter = "all";
   void orca.storage.get("sections:" + id).then(v => {
-    const x = v as { closed?: unknown; commits?: unknown; checks?: unknown; comments?: unknown; commentFilter?: unknown } | null;
+    const x = v as { closed?: unknown; commits?: unknown; checks?: unknown; description?: unknown; comments?: unknown; commentFilter?: unknown } | null;
     if (sectionsFor !== id || !x || typeof x !== "object") return;
     if (Array.isArray(x.closed)) for (const t of x.closed) if (typeof t === "string") closedSections.add(t);
     if (Array.isArray(x.commits)) for (const t of x.commits) if (typeof t === "string") openCommitSections.add(t);
     if (typeof x.checks === "boolean") checksExpanded = x.checks;
+    if (typeof x.description === "boolean") descriptionOpen = x.description;
     if (typeof x.comments === "boolean") commentsOpen = x.comments;
     if (x.commentFilter === "all" || x.commentFilter === "humans" || x.commentFilter === "bots") commentFilter = x.commentFilter;
     render(true);
@@ -990,6 +995,33 @@ async function markReady(pr: number) {
   await done; void pollActivity();
   render(true);
 }
+// PR title edit, like the workspace rename: pencil on hover, Enter saves, Escape cancels. Built once so typing
+// survives refreshes.
+let editingTitle = false;
+const titleInput = el("input", { type: "text", maxlength: "256", "aria-label": "Pull request title" });
+const titleSave = el("button", { class: "save" }, "Save");
+function prTitleView(p: PullRequest) {
+  if (editingTitle) return el("div", { class: "rename-form pr-title-form" }, titleInput, titleSave);
+  const box = el("div", { class: "prcard-title t-line" }, el("span", {}, p.title.slice(0, 1000)));
+  if (p.state === "OPEN") {
+    const b = iconButton("pencil", "Edit the pull request title", () => { titleInput.value = p.title; editingTitle = true; render(true); titleInput.focus(); titleInput.select(); }, false, 12);
+    b.classList.add("rename-btn"); box.append(b);
+  }
+  return box;
+}
+async function saveTitle() {
+  const t = data.target, p = data.pr, title = titleInput.value.replace(/\s+/g, " ").trim();
+  if (!t || !p || !title || title === p.title) { editingTitle = false; render(true); return; }
+  titleSave.disabled = true;
+  try {
+    const r = await orca.plugin.request("editPrTitle", { target: t, pr: p.number, title }, { timeoutMs: 90000 });
+    if (r.ok) { data = { ...data, pr: { ...p, title } }; editingTitle = false; } else showNotice("danger", r.summary);
+    void refresh(true, true);
+  } catch (e) { showNotice("danger", "Couldn't rename #" + p.number + ": " + reason(e)); }
+  titleSave.disabled = false; void pollActivity(); render(true);
+}
+titleSave.addEventListener("click", () => void saveTitle());
+titleInput.addEventListener("keydown", e => { if (e.key === "Enter") void saveTitle(); if (e.key === "Escape") { editingTitle = false; render(true); } });
 async function closePr(pr: number) {
   const t = data.target;
   if (!t || launching.has("close")) return;
@@ -1209,7 +1241,7 @@ function prCard(s: Snapshot) {
       el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon pr-" + stateName), num, el("span", { class: "state " + stateName }, p.isDraft ? "Draft" : titleCase(p.state)),
         // Refresh lives in the menu (Open on GitHub, Link a different pull request, Refresh).
         el("div", { class: "spacer" }), menu),
-      el("div", { class: "prcard-title" }, p.title.slice(0, 1000)),
+      prTitleView(p),
       el("div", { class: "prcard-time" }, updated && !isNaN(updated.getTime()) ? "PR updated " + updated.toLocaleString() : "Fetched " + ago(p.at)),
       ready, actions.childNodes.length ? actions : null));
   if (s.prError) card.append(callout(s.prError, "Pull request data is stale"));
@@ -1407,6 +1439,19 @@ function checksList(t: Target, checks: Check[], note = ""): Node[] {
 }
 // Comments, like the PR tab's: a collapsible header with the count, All / Humans / Bots, then each comment or review
 // with a body, oldest first. Bodies are drawn from a small Markdown subset as DOM text, never as HTML.
+// The PR's description under Checks, collapsed by default; the header reads None when there isn't one.
+function descriptionSection(p: PullRequest): Node[] {
+  const text = (p.description || "").trim();
+  const open = Boolean(text) && descriptionOpen;
+  const head = el("div", { class: "ck-sum" + (open ? " open" : "") + (text ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Description"), text ? null : el("span", { class: "ck-status" }, "None"),
+    (() => { const b = iconButton("open", "Open on GitHub", () => void orca.shell?.openExternal(p.url), false, 13); b.classList.add("ck-link"); b.addEventListener("click", e => e.stopPropagation()); return b; })());
+  if (!text) return [head];
+  const toggle = () => { descriptionOpen = !descriptionOpen; saveSections(); render(true); };
+  head.addEventListener("click", toggle);
+  head.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  return open ? [head, el("div", { class: "desc-body md" }, ...markdown(text))] : [head];
+}
 function commentsSection(p: PullRequest): Node[] {
   const list = p.commentList;
   const n = list ? list.length : p.comments ?? 0;
@@ -1515,7 +1560,7 @@ function remoteView(s: Snapshot, t: Target): Node[] {
   if (failing.length && p.state === "OPEN") out.push(alertRow("x-circle", "t-danger", failing.length + " check" + (failing.length === 1 ? "" : "s") + " failing", "Ask your agent to find the cause and fix it.", "Fix", "fix-checks", "fix the failing checks on #" + p.number, p.number));
   if (p.statusCheckRollup.length) out.push(...checksList(t, p.statusCheckRollup));
   else out.push(...checksEmpty("None", "This pull request has no checks. The repository has no GitHub Actions workflows or status checks that run on pull requests.", true));
-  out.push(...commentsSection(p));
+  out.push(...descriptionSection(p), ...commentsSection(p));
   out.push(...remoteCommits(c));
   return out;
 }
@@ -1641,7 +1686,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
@@ -1967,7 +2012,7 @@ orca.on("workspace.changed", ({ context }) => {
   const id = context?.workspaceId || "", cached = id ? snapCache.get(id) : undefined;
   eventBranch = context?.branch || "";
   generation++; patchGeneration++; settledAt = Date.now();
-  selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear();
+  selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear(); editingTitle = false;
   footerLines = undefined; footerSelected = "";
   sessions = sessionCache.get(id) || []; footerWorkspace = id || null;
   if (cached) {

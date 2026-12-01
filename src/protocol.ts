@@ -17,7 +17,7 @@ export type Check = { required?: boolean; name?: string; context?: string; state
 export type Comment = { author: string; avatar?: string; bot: boolean; body: string; at: string; url: string; review?: string };
 export type Review = { login: string; state: string; submittedAt?: string };
 export type Step = { number: number; name: string; status: string; conclusion: string };
-export type PullRequest = { number: number; title: string; state: string; isDraft: boolean; url: string; headRefOid: string; baseRefName?: string; baseRefOid?: string; mergeable?: string; mergeStateStatus?: string; updatedAt?: string; reviewDecision: string; statusCheckRollup: Check[]; reviews?: Review[]; comments?: number; commentList?: Comment[]; threads?: number; threadError?: string; requiredKnown?: boolean; issues?: { number: number; url: string }[]; linearUrls?: string[]; at: number };
+export type PullRequest = { number: number; title: string; description?: string; state: string; isDraft: boolean; url: string; headRefOid: string; baseRefName?: string; baseRefOid?: string; mergeable?: string; mergeStateStatus?: string; updatedAt?: string; reviewDecision: string; statusCheckRollup: Check[]; reviews?: Review[]; comments?: number; commentList?: Comment[]; threads?: number; threadError?: string; requiredKnown?: boolean; issues?: { number: number; url: string }[]; linearUrls?: string[]; at: number };
 // Why no workspace could be read. The panel turns each into an empty view.
 export type TargetProblem = "no-workspace" | "unresolved" | "folder" | "remote" | "platform" | "git-missing" | "not-git";
 // runs: with no PR, the GitHub Actions runs for the branch's newest pushed commit (runsSha), shaped like PR checks.
@@ -65,6 +65,7 @@ declare module "orca" {
     "deleteWorkspace": { input: { target: Target; pr: number }; output: { removed: true } };
     "replySession": { input: { workspaceId?: string; terminalId: string; text: string; enter: boolean }; output: { accepted: boolean } };
     "markReady": { input: { target: Target; pr: number }; output: { ok: boolean; summary: string } };
+    "editPrTitle": { input: { target: Target; pr: number; title: string }; output: { ok: boolean; summary: string } };
     "closePr": { input: { target: Target; pr: number }; output: { ok: boolean; summary: string } };
     "showTerminal": { input: { terminalId: string }; output: { focused: boolean } };
     "projectIcon": { input: { target: Target }; output: { dataUrl: string | null } };
