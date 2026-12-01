@@ -44,6 +44,9 @@ export type AgentRequest = { target: Target; action: AgentAction; label?: string
 // a final state of done or failed, and their output kept with them.
 export type SessionState = "working" | "blocked" | "waiting" | "done" | "idle" | "closed" | "failed";
 export type Session = { terminalId: string; agent: string; label: string; startedAt: number; state: SessionState; stateStartedAt?: number; model?: string };
+// A worktree's pull request as gh pr list reports it: enough to draw the PR chip and the card's first line before
+// the full gh pr view lands.
+export type PrHint = { number: number; title: string; state: string; isDraft: boolean };
 export type SyncKind = "push" | "pull" | "publish" | "merge" | "rebase" | "abort";
 declare module "orca" {
   interface PluginRequests {
@@ -55,6 +58,7 @@ declare module "orca" {
     "activity": { input: { workspaceId?: string; read?: string }; output: { workspaceId: string | null; sessions: Session[]; lines?: string[] } };
     "dismissSession": { input: { workspaceId?: string; terminalId?: string; terminalIds?: string[] }; output: { ok: true } };
     "createPr": { input: { target: Target; title: string; body: string; base: string; draft: boolean }; output: { ok: boolean; summary: string; url?: string } };
+    "prIndex": { input: Record<string, never>; output: { prs: Record<string, PrHint> } };
     "sync": { input: { target: Target; action: SyncKind }; output: { ok: boolean; summary: string } };
     "routes": { input: Record<string, never>; output: { groups: { id: RouteGroup; label: string; detail: string }[]; routes: Routes; agents: AgentChoice[] } };
     "setRoute": { input: { group: RouteGroup; route: Route | null }; output: { routes: Routes } };

@@ -1,5 +1,5 @@
 import type { OrcaWorkerApi } from "orca/worker";
-import type { Target, Snapshot, FileChange, TargetProblem, AgentRequest, Operation, Session, SessionState, SyncKind } from "./protocol";
+import type { Target, Snapshot, FileChange, TargetProblem, AgentRequest, Operation, Session, SessionState, SyncKind, PrHint } from "./protocol";
 import { realpath, access, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -297,6 +297,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     })();
     pending.set(k, task);
     try { return await task; } finally { pending.delete(k); }
+  });
+  // Every local worktree's pull request, from one gh pr list per repository, matched by branch. The panel draws the PR
+  // number and title from it the moment a worktree is selected, before the full snapshot. Kept for a minute.
+  let prIndex: { at: number; prs: Record<string, PrHint> } | null = null, prIndexPending: Promise<Record<string, PrHint>> | null = null;
+  orca.panels.handle("prIndex", async () => {
+    if (prIndex && Date.now() - prIndex.at < 60000) return { prs: prIndex.prs };
+    prIndexPending ||= (async () => {
+      const { workspaces } = await orca.host.call("workspace.list");
+      const rows = workspaces.filter(w => w.kind === "worktree" && w.branch && (w.hostId === "local" || w.hostId === null) && w.path.startsWith("/"));
+      const byProject = new Map<string, typeof rows>();
+      for (const w of rows) { const k = w.projectId || w.path; byProject.set(k, [...(byProject.get(k) || []), w]); }
+      const prs: Record<string, PrHint> = {};
+      await Promise.all([...byProject.values()].slice(0, 20).map(async group => {
+        const cwd = (await Promise.all(group.map(async w => (await access(w.path).then(() => true, () => false)) ? w.path : ""))).find(Boolean);
+        if (!cwd) return;
+        const r = await run("gh", ["pr", "list", "--state", "all", "--limit", "200", "--json", "number,title,state,isDraft,headRefName"], cwd, { timeout: 20000, cap: 1048576 }).catch(() => null);
+        if (!r || r.code !== 0) return;
+        let list: (PrHint & { headRefName: string })[] = [];
+        try { list = JSON.parse(r.stdout); } catch { return; }
+        // Newest first from gh; an open PR wins over an older closed or merged one on the same branch.
+        const pick = new Map<string, PrHint>();
+        for (const p of list) { const had = pick.get(p.headRefName); if (!had || (had.state !== "OPEN" && p.state === "OPEN")) pick.set(p.headRefName, { number: p.number, title: String(p.title).slice(0, 300), state: p.state, isDraft: Boolean(p.isDraft) }); }
+        for (const w of group) { const hit = pick.get(w.branch!); if (hit) prs[w.id] = hit; }
+      }));
+      prIndex = { at: Date.now(), prs };
+      return prs;
+    })().finally(() => { prIndexPending = null; });
+    return { prs: await prIndexPending };
   });
   async function validateFile(t: Target, file: FileChange) {
     await validate(t);

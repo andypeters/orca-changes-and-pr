@@ -1,6 +1,6 @@
 // HTML panel. Styled to match Orca's stock Changes list; colours and fonts come from the --orca-* theme variables.
 // Every value from Git or GitHub is written with textContent, never innerHTML.
-import type { Snapshot, FileChange, Target, PullRequest, AgentRequest, MergeMethod, Check, Step, Session, Commit, Comment, Routes, RouteGroup, AgentChoice, Route } from "./protocol";
+import type { Snapshot, FileChange, Target, PullRequest, AgentRequest, MergeMethod, Check, Step, Session, Commit, Comment, Routes, RouteGroup, AgentChoice, Route, PrHint } from "./protocol";
 import { graphRows, mergeReadiness, localGap } from "./view";
 import { promptChoices } from "./view";
 import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice } from "./view";
@@ -266,6 +266,8 @@ svg { flex: none; display: block; }
 .alert.compact .agent-btn { height: 24px; gap: 4px; padding: 0 7px; border-radius: 5px; background: var(--orca-accent); color: var(--orca-foreground); font-size: 12px; }
 .alert.compact .agent-btn svg { width: 13px; height: 13px; }
 .t-amber { color: #fe9a00; }
+/* The shell drawn on a worktree switch, before its first snapshot, can't be clicked. */
+body.holding { pointer-events: none; }
 .agent-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 7px; background: color-mix(in srgb, var(--orca-foreground) 90%, var(--orca-background)); color: var(--orca-background); font-size: 13.5px; font-weight: 500; }
 .agent-btn:hover { opacity: 0.9; }
 .agent-btn:disabled { opacity: 0.5; cursor: default; }
@@ -526,6 +528,24 @@ let generation = 0, patchGeneration = 0, lastRendered = "";
 // Right after a load or a workspace switch, Orca can report a focused workspace its list doesn't have yet. Treat that
 // as loading for a short grace period instead of flashing "Workspace not found".
 let settledAt = Date.now();
+// Last snapshot and agent sessions per workspace, so switching back to a worktree draws it at once and refreshes
+// behind it instead of flashing the empty view. Capped; the oldest entry goes first.
+const snapCache = new Map<string, Snapshot>(), sessionCache = new Map<string, Session[]>();
+function remember<T>(m: Map<string, T>, id: string, v: T) { m.delete(id); m.set(id, v); if (m.size > 30) m.delete(m.keys().next().value!); }
+// Switching to a worktree with nothing cached draws a shell straight away: the name and branch from Orca's event and
+// the PR number and title from the PR index, with placeholders for the rest. It can't be clicked (it has no real
+// target for actions) and goes away with the first snapshot.
+let shell: { branch: string } | null = null;
+// The branch Orca named on the last switch, shown until Git reports one (even if GitHub answers first).
+let eventBranch = "";
+function endShell() { if (!shell) return; shell = null; document.body.classList.remove("holding"); }
+let prHints = new Map<string, PrHint>();
+async function loadPrHints() {
+  try { prHints = new Map(Object.entries((await orca.plugin.request("prIndex", {}, { timeoutMs: 60000 })).prs)); render(); }
+  catch { /* keep the last index; GitHub's full answer still arrives */ }
+}
+// The PR index entry for the shown worktree, while its full PR hasn't loaded.
+function prHint(s: Snapshot) { return !s.pr && !s.prError && s.target ? prHints.get(s.target.id) : undefined; }
 const GRACE_MS = 15000;
 
 async function loadPatch(t: Target, f: FileChange) {
@@ -545,6 +565,8 @@ async function refresh(pr: boolean, force = false) {
     if (g !== generation) return;
     if (data.target?.id !== result.target?.id) { selected = null; preview = null; ++patchGeneration; }
     data = { ...data, ...result };
+    if (data.target) remember(snapCache, data.target.id, data);
+    endShell();
     if (errorFromRefresh) { error = ""; errorFromRefresh = false; }
     if (configBox.hidden) urlInput.value = result.override || "";
     render();
@@ -552,7 +574,7 @@ async function refresh(pr: boolean, force = false) {
       const still = result.changes?.files.find(x => fileKey(x) === fileKey(selected!));
       if (still) await loadPatch(result.target, still); else { selected = null; preview = null; render(); }
     }
-  } catch (e) { if (g === generation) { error = String(e instanceof Error ? e.message : e); errorFromRefresh = true; render(true); } }
+  } catch (e) { if (g === generation) { endShell(); error = String(e instanceof Error ? e.message : e); errorFromRefresh = true; render(true); } }
 }
 let revealPreview = false;
 function choose(t: Target, f: FileChange) { selected = f; revealPreview = true; void loadPatch(t, f); }
@@ -718,13 +740,14 @@ const noticeSlot = el("div");
 // Compact PR status on the branch line, right-aligned: icon, number and state. Opens Remote, where the full card is.
 const prChip = el("button", { class: "pr-chip", hidden: "" });
 prChip.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
-function drawPrChip(p: PullRequest | undefined) {
+function drawPrChip(p: PullRequest | PrHint | undefined) {
   prChip.hidden = !p;
   if (!p) { prChip.replaceChildren(); return; }
   const st = p.isDraft ? "draft" : p.state.toLowerCase();
   prChip.className = "pr-chip pr-" + st;
   prChip.title = "#" + p.number + " " + p.title.slice(0, 300) + " (" + (p.isDraft ? "Draft" : titleCase(p.state)) + "; open Remote for details)";
-  const ready = mergeReadiness(p, conflictsResolvedLocally(data));
+  // Readiness needs the full PR; an index entry draws the chip without the dot.
+  const ready = "statusCheckRollup" in p ? mergeReadiness(p, conflictsResolvedLocally(data)) : null;
   prChip.replaceChildren(icon("pr", 13), el("span", { class: "num" }, "PR #" + p.number), ready ? el("span", { class: "flag " + ready, title: ready === "success" ? "Ready to merge" : ready === "danger" ? "Failing checks or conflicts" : "Checks running, or GitHub is blocking the merge" }) : "");
 }
 document.body.append(
@@ -1058,11 +1081,14 @@ function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, o
 // Loading placeholders shaped like the PR card and checks list, so nothing jumps when GitHub answers: a greyed PR
 // icon, shimmering bars for the number, state, title, time and the action button.
 const bar = (w: string, h = 10, extra = "") => el("span", { class: "sk" + extra, style: "width:" + w + ";height:" + h + "px" });
-function prSkeleton() {
+// With an index entry, the number, state and title are real and only the rest shimmers.
+function prSkeleton(h?: PrHint) {
+  const st = h ? (h.isDraft ? "draft" : h.state.toLowerCase()) : "";
   return el("div", { class: "prcard", "aria-busy": "true", "aria-label": "Checking for a pull request" },
     el("div", { class: "prcard-main" },
-      el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon sk-icon"), bar("34px", 12), bar("44px", 20, " pill")),
-      el("div", { class: "prcard-title sk-lines" }, bar("92%", 11), bar("60%", 11)),
+      h ? el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon pr-" + st), el("span", { class: "prcard-num" }, "#" + h.number), el("span", { class: "state " + st }, h.isDraft ? "Draft" : titleCase(h.state)))
+        : el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon sk-icon"), bar("34px", 12), bar("44px", 20, " pill")),
+      h ? el("div", { class: "prcard-title" }, h.title) : el("div", { class: "prcard-title sk-lines" }, bar("92%", 11), bar("60%", 11)),
       el("div", { class: "prcard-time" }, bar("120px", 9)),
       el("div", { class: "prcard-actions" }, el("span", { class: "sk wide-sk" }))));
 }
@@ -1073,7 +1099,7 @@ function checksSkeleton(): Node[] {
 }
 function prCard(s: Snapshot) {
   const p: PullRequest | undefined = s.pr;
-  if (!p && !s.prError) return prSkeleton();
+  if (!p && !s.prError) return prSkeleton(prHint(s));
   if (!p) {
     const box = el("div", { class: "prcard" }, emptyView(prEmpty(s)!, "compact"));
     return box;
@@ -1552,7 +1578,7 @@ function render(force = false) {
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
-  branchName.textContent = c?.branch || (t ? "Loading…" : "No worktree");
+  branchName.textContent = c?.branch || eventBranch || (t ? "Loading…" : "No worktree");
   // Ahead/behind the branch base, like the stock header; the workspace name when there's no base.
   // Ahead/behind are against the branch base, labelled so it's clear they aren't the branch's own remote.
   // Two groups: what's left to push (against the branch's remote, or not on any remote yet), then against the base.
@@ -1579,8 +1605,8 @@ function render(force = false) {
   }
   else { wsName.textContent = ""; wsName.title = ""; }
   wsLabel.textContent = t?.name || "Changes and PR";
-  if (t) void loadProjectIcon(t);
-  drawBadges(t && c ? c.branch : "", t ? s.pr : undefined);
+  if (t && !shell) void loadProjectIcon(t);
+  drawBadges(t ? c?.branch || eventBranch : "", t ? s.pr : undefined);
   renameBtn.disabled = !t;
   if (renameForm.hidden) { renameBtn.hidden = !t; autoBtn.hidden = !t; }
   const bar = t ? syncBar(c) : null;
@@ -1607,7 +1633,7 @@ function render(force = false) {
   filterRow.hidden = !t || !c;
   if (t && shown === "remote") remoteBody.replaceChildren(...remoteView(s, t));
   noticeSlot.replaceChildren(...(notice ? [noticeView("padding: 8px 10px 0 14px")] : []));
-  drawPrChip(t ? s.pr : undefined);
+  drawPrChip(t ? s.pr || prHint(s) : undefined);
   if (!t) parts.push(emptyView(grace ? workspaceEmpty(undefined) : workspaceEmpty(s.problem, s.error)));
   else {
     if (s.gitError && c) parts.push(callout(s.gitError, "Changes are stale"));
@@ -1854,6 +1880,7 @@ async function pollActivity() {
     const ws = data.target?.id;
     const r = await orca.plugin.request("activity", { ...(ws ? { workspaceId: ws } : {}), ...(sel ? { read: sel } : {}) });
     footerWorkspace = r.workspaceId; sessions = r.sessions;
+    if (r.workspaceId) remember(sessionCache, r.workspaceId, r.sessions);
     if (footerOpen) footerLines = r.lines;
   } catch { /* keep the last state; the next poll retries */ }
   activityBusy = false;
@@ -1870,14 +1897,31 @@ setInterval(() => void pollActivity(), 5000);
 void pollActivity();
 orca.on("workspace.changed", ({ context }) => {
   if (context?.workspaceId === data.target?.id) return;
-  sessions = []; footerLines = undefined; footerSelected = ""; drawFooter(true); void pollActivity();
-  generation++; patchGeneration++; lastPr = 0; settledAt = Date.now();
-  data = { target: null }; selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear();
-  render(true);
-  void tick();
+  const id = context?.workspaceId || "", cached = id ? snapCache.get(id) : undefined;
+  eventBranch = context?.branch || "";
+  generation++; patchGeneration++; settledAt = Date.now();
+  selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear();
+  footerLines = undefined; footerSelected = "";
+  sessions = sessionCache.get(id) || []; footerWorkspace = id || null;
+  if (cached) {
+    // Seen before: draw its last snapshot now; the refreshes below replace it.
+    endShell();
+    data = cached;
+  } else if (id && context) {
+    shell = { branch: context.branch };
+    document.body.classList.add("holding");
+    data = { target: { id, name: context.displayName, path: "", projectId: "", hostId: "" } };
+  } else { endShell(); data = { target: null }; }
+  render(true); drawFooter(true);
+  void pollActivity();
+  // Git and GitHub together, so Remote is ready by the time its tab is opened.
+  void refresh(false);
+  lastPr = Date.now(); void refresh(true);
 });
 render(true);
 void refresh(false);
 lastPr = Date.now();
 void refresh(true);
+void loadPrHints();
+setInterval(() => void loadPrHints(), 60000);
 setInterval(() => void tick(), 3000);
