@@ -36,6 +36,10 @@ Remote (SSH or paired host) workspaces are unsupported. Symlink file opening and
 
 Refreshes local data every three seconds while the panel is loaded and GitHub data every sixty seconds. Switching worktrees reads Git and GitHub together. A worktree seen before is drawn from its last snapshot while that happens; a new one shows its name and branch from Orca at once, and its PR number and title from a once-a-minute gh pr list per repository, with placeholders until the rest arrives. Orca's panel frame always reports `document.visibilityState` as hidden, so the panel can't pause polling when it's out of view. Refresh forces a GitHub read. Status results are bounded to 200 entries, patches to 64 KiB, and checks to 30 rows. Larger subprocess output is rejected explicitly. Review counts require complete pagination within ten pages.
 
+## Releasing
+
+Bump `version` in `orca-plugin.json` in a pull request. When it merges into `main`, the Release workflow tags `vX.Y.Z` and publishes a GitHub release with generated notes; Orca installs the newest version tag. Merges that leave the version alone don't release. If the plugin is listed in a catalog, paste the entry from `orca plugin release-entry .` there afterwards.
+
 ## Development
 
 ```
