@@ -3,8 +3,24 @@
   "id": "changes-and-pr-sidebar",
   "name": "Changes and PR",
   "version": "0.1.0",
-  "description": "Local changes, diffs and GitHub pull request status for the focused worktree, with push, pull, merge and PR actions, and an agent of your choice for the rest.",
+  "description": "Local changes and GitHub pull requests in one Orca sidebar tab, with workspace titles, issue links, and status at a glance.",
   "license": "MIT",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Changes and PR for Orca, with the compact workspace header and pull request overview."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-local.png",
+      "alt": "The Local tab showing changed files, branch commits, and an inline diff.",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-remote.png",
+      "alt": "The Remote tab showing workspace name controls, the pull request card, and collapsed sections for checks, description, comments, and commits.",
+      "theme": "dark"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.282"
   },
@@ -12,6 +28,20 @@
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {
+    "commands": [
+      {
+        "id": "changes-and-pr.open",
+        "title": "Open Changes and PR",
+        "when": "workspace"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "changes-and-pr.open",
+        "key": "Mod+Alt+G",
+        "when": "workspace"
+      }
+    ],
     "panels": [
       {
         "id": "changes-and-pr-sidebar",

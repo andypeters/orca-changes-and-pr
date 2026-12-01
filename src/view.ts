@@ -94,7 +94,7 @@ export function ago(at: number, now = Date.now()) {
 
 // Empty views, worded like Orca's own: a short title, one plain sentence, and an action only when the panel can do it.
 export type EmptyAction = "refresh" | "link-pr" | "publish" | "create-pr" | "create-pr-auto";
-// auto: a quiet "Auto" choice beside the main action (your agent does it).
+// auto: when set, the agent-driven create leads a split button and action moves into its menu (with a draft variant).
 export type Empty = { title: string; body: string; icon?: "pr"; action?: { label: string; does: EmptyAction }; auto?: { label: string; does: EmptyAction }; secondary?: { label: string; does: EmptyAction }; detail?: string };
 
 export function workspaceEmpty(problem: TargetProblem | undefined, detail?: string): Empty {
@@ -129,7 +129,7 @@ export function prEmpty(s: Snapshot): Empty | null {
     // Every no-PR state is titled "No pull request" with the PR icon, so the section reads as the PR area; the body
     // says exactly what's in the way, with counts, so it never reads as stale.
     const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
-    const create = { action: { label: "Create PR", does: "create-pr" as const }, auto: { label: "Auto", does: "create-pr-auto" as const }, secondary: { label: "Link a pull request", does: "link-pr" as const } };
+    const create = { action: { label: "Create PR", does: "create-pr" as const }, auto: { label: "Auto create", does: "create-pr-auto" as const } };
     const base = (c?.base || "").replace(/^origin\//, "") || "the base branch";
     const dirty = new Set((c?.files || []).filter(f => f.group !== "Committed").map(f => f.path)).size;
     // Only a branch that isn't on GitHub blocks Create PR. Uncommitted files and unpushed commits are noted, since the
@@ -168,9 +168,9 @@ export function parseDiff(text: string, untracked = false, limit = 4000): DiffRo
   return rows;
 }
 
-// Issue badges for the header. Linear keys come from the branch name (WEB-123 from "andypeters/web-123-ship-it");
-// the link comes from a linear.app URL in the PR description, else the configured Linear workspace, else none.
-// GitHub issues are the ones the PR closes.
+// Issue badges for the header. Linear keys come from the branch name (WEB-123 from "andypeters/web-123-ship-it"),
+// the PR title, and linear.app issue URLs in the PR description. Each link comes from such a URL, else the configured
+// Linear workspace, else none. GitHub issues are the ones the PR closes, plus #N references in the PR title.
 export type IssueBadge = { kind: "linear" | "github"; label: string; url: string | null; hint: string };
 export function linearKey(branch: string): string | null {
   for (const segment of branch.split("/")) {
@@ -179,16 +179,35 @@ export function linearKey(branch: string): string | null {
   }
   return null;
 }
+// Linear keys written in text, such as "Fix login (WEB-123)". Upper case only, so words like "utf-8" don't match.
+export function linearKeysIn(text: string): string[] {
+  return [...new Set([...text.matchAll(/\b([A-Z][A-Z0-9]{1,9})-(\d{1,6})\b/g)].map(m => m[1] + "-" + m[2]))];
+}
+export function linearUrl(key: string, pr: PullRequest | undefined, linearWorkspace: string): string | null {
+  const fromPr = (pr?.linearUrls || []).find(u => new RegExp("/issue/" + key + "(?:/|$)", "i").test(u));
+  const slug = linearWorkspace.trim().replace(/^https?:\/\/linear\.app\//, "").replace(/\/.*$/, "");
+  return fromPr || (/^[\w-]{1,60}$/.test(slug) ? "https://linear.app/" + slug + "/issue/" + key : null);
+}
+// The repository's github.com URL, from the PR's own URL.
+export function repoFromPr(pr: PullRequest | undefined): string | null {
+  const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/pull\/\d+/.exec(pr?.url || "");
+  return m ? m[1] : null;
+}
 export function issueBadges(branch: string, pr: PullRequest | undefined, linearWorkspace: string): IssueBadge[] {
   const out: IssueBadge[] = [];
-  const key = linearKey(branch);
-  if (key) {
-    const fromPr = (pr?.linearUrls || []).find(u => new RegExp("/issue/" + key + "(?:/|$)", "i").test(u));
-    const slug = linearWorkspace.trim().replace(/^https?:\/\/linear\.app\//, "").replace(/\/.*$/, "");
-    const url = fromPr || (/^[\w-]{1,60}$/.test(slug) ? "https://linear.app/" + slug + "/issue/" + key : null);
+  const fromUrls = (pr?.linearUrls || []).map(u => /\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)/.exec(u)?.[1].toUpperCase()).filter((k): k is string => Boolean(k));
+  const keys = [...new Set([linearKey(branch), ...linearKeysIn(pr?.title || ""), ...fromUrls].filter((k): k is string => Boolean(k)))].slice(0, 6);
+  for (const key of keys) {
+    const url = linearUrl(key, pr, linearWorkspace);
     out.push({ kind: "linear", label: key, url, hint: url ? "Open " + key + " in Linear" : "Set your Linear workspace in this plugin's settings to open " + key });
   }
-  for (const issue of (pr?.issues || []).slice(0, 3)) out.push({ kind: "github", label: "#" + issue.number, url: issue.url, hint: "Open issue #" + issue.number + " on GitHub" });
+  const issues = [...(pr?.issues || [])];
+  const repo = repoFromPr(pr);
+  if (repo) for (const m of (pr?.title || "").matchAll(/(?:^|[\s(])#(\d{1,7})\b/g)) {
+    const n = Number(m[1]);
+    if (n !== pr?.number && !issues.some(i => i.number === n)) issues.push({ number: n, url: repo + "/issues/" + n });
+  }
+  for (const issue of issues.slice(0, 6)) out.push({ kind: "github", label: "#" + issue.number, url: issue.url, hint: "Open #" + issue.number + " on GitHub" });
   return out;
 }
 

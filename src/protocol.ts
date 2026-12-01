@@ -17,7 +17,7 @@ export type Check = { required?: boolean; name?: string; context?: string; state
 export type Comment = { author: string; avatar?: string; bot: boolean; body: string; at: string; url: string; review?: string };
 export type Review = { login: string; state: string; submittedAt?: string };
 export type Step = { number: number; name: string; status: string; conclusion: string };
-export type PullRequest = { number: number; title: string; state: string; isDraft: boolean; url: string; headRefOid: string; baseRefName?: string; baseRefOid?: string; mergeable?: string; mergeStateStatus?: string; updatedAt?: string; reviewDecision: string; statusCheckRollup: Check[]; reviews?: Review[]; comments?: number; commentList?: Comment[]; threads?: number; threadError?: string; requiredKnown?: boolean; issues?: { number: number; url: string }[]; linearUrls?: string[]; at: number };
+export type PullRequest = { number: number; title: string; description?: string; state: string; isDraft: boolean; url: string; headRefOid: string; baseRefName?: string; baseRefOid?: string; mergeable?: string; mergeStateStatus?: string; updatedAt?: string; reviewDecision: string; statusCheckRollup: Check[]; reviews?: Review[]; comments?: number; commentList?: Comment[]; threads?: number; threadError?: string; requiredKnown?: boolean; issues?: { number: number; url: string }[]; linearUrls?: string[]; at: number };
 // Why no workspace could be read. The panel turns each into an empty view.
 export type TargetProblem = "no-workspace" | "unresolved" | "folder" | "remote" | "platform" | "git-missing" | "not-git";
 // runs: with no PR, the GitHub Actions runs for the branch's newest pushed commit (runsSha), shaped like PR checks.
@@ -44,7 +44,10 @@ export type AgentRequest = { target: Target; action: AgentAction; label?: string
 // a final state of done or failed, and their output kept with them.
 export type SessionState = "working" | "blocked" | "waiting" | "done" | "idle" | "closed" | "failed";
 export type Session = { terminalId: string; agent: string; label: string; startedAt: number; state: SessionState; stateStartedAt?: number; model?: string };
-export type SyncKind = "push" | "pull" | "publish" | "merge" | "rebase";
+// A worktree's pull request as gh pr list reports it: enough to draw the PR chip and the card's first line before
+// the full gh pr view lands.
+export type PrHint = { number: number; title: string; state: string; isDraft: boolean };
+export type SyncKind = "push" | "pull" | "publish" | "merge" | "rebase" | "abort";
 declare module "orca" {
   interface PluginRequests {
     "snapshot": { input: { pr: boolean; force?: boolean }; output: Snapshot };
@@ -55,12 +58,15 @@ declare module "orca" {
     "activity": { input: { workspaceId?: string; read?: string }; output: { workspaceId: string | null; sessions: Session[]; lines?: string[] } };
     "dismissSession": { input: { workspaceId?: string; terminalId?: string; terminalIds?: string[] }; output: { ok: true } };
     "createPr": { input: { target: Target; title: string; body: string; base: string; draft: boolean }; output: { ok: boolean; summary: string; url?: string } };
+    "prIndex": { input: Record<string, never>; output: { prs: Record<string, PrHint> } };
     "sync": { input: { target: Target; action: SyncKind }; output: { ok: boolean; summary: string } };
     "routes": { input: Record<string, never>; output: { groups: { id: RouteGroup; label: string; detail: string }[]; routes: Routes; agents: AgentChoice[] } };
     "setRoute": { input: { group: RouteGroup; route: Route | null }; output: { routes: Routes } };
     "deleteWorkspace": { input: { target: Target; pr: number }; output: { removed: true } };
     "replySession": { input: { workspaceId?: string; terminalId: string; text: string; enter: boolean }; output: { accepted: boolean } };
     "markReady": { input: { target: Target; pr: number }; output: { ok: boolean; summary: string } };
+    "editPr": { input: { target: Target; pr: number; title?: string; body?: string }; output: { ok: boolean; summary: string } };
+    "closePr": { input: { target: Target; pr: number }; output: { ok: boolean; summary: string } };
     "showTerminal": { input: { terminalId: string }; output: { focused: boolean } };
     "projectIcon": { input: { target: Target }; output: { dataUrl: string | null } };
     "autoName": { input: { target: Target }; output: { name: string } };

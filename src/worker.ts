@@ -1,11 +1,11 @@
 import type { OrcaWorkerApi } from "orca/worker";
-import type { Target, Snapshot, FileChange, TargetProblem, AgentRequest, Operation, Session, SessionState, SyncKind } from "./protocol";
+import type { Target, Snapshot, FileChange, TargetProblem, AgentRequest, Operation, Session, SessionState, SyncKind, PrHint } from "./protocol";
 import { realpath, access, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROUTE_GROUPS, groupOf, resolveRoutes, discoverAgents, modelLabel, withModel, MODEL_FLAG_AGENTS } from "./agents";
-import { changes, patch, safePath, git, run, prBranch, tracking } from "./git";
+import { changes, patch, safePath, git, run, prBranch, tracking, operation } from "./git";
 import { pullRequest, jobSteps, branchRuns } from "./github";
 import { checkState, checkTone } from "./view";
 import { command } from "./git";
@@ -174,7 +174,10 @@ export function cleanOutput(lines: string[]): string[] {
 // What each direct sync action runs, or why it refuses. Detached HEAD and main/master are never pushed.
 // track: the upstream's remote and branch name; when the local branch is renamed (feat/x-2 tracking origin/feat/x),
 // Push names the remote branch explicitly, since a plain git push refuses mismatched names.
-export function syncPlan(action: SyncKind, branch: string, upstream: string, track?: { remote: string; remoteBranch: string } | null, base = ""): { label: string; args: string[] } | { refuse: string } {
+export function syncPlan(action: SyncKind, branch: string, upstream: string, track?: { remote: string; remoteBranch: string } | null, base = "", op?: Operation): { label: string; args: string[] } | { refuse: string } {
+  // Abort a merge, rebase, cherry-pick or revert that stopped on conflicts. Checked before the branch, since a rebase
+  // in progress leaves HEAD detached.
+  if (action === "abort") return op ? { label: "Abort the " + op, args: [op, "--abort"] } : { refuse: "No merge, rebase, cherry-pick or revert is in progress" };
   if (!branch) return { refuse: "HEAD is detached; check out a branch first" };
   // Merge or rebase onto the branch base: plain Git, never forced. A conflict stops it for Resolve conflicts.
   if (action === "merge" || action === "rebase") {
@@ -195,6 +198,7 @@ export function syncPlan(action: SyncKind, branch: string, upstream: string, tra
 export function syncSummary(action: SyncKind, output: string, branch: string): string {
   const range = /\b([0-9a-f]{7,})\.\.([0-9a-f]{7,})\b/.exec(output);
   if (/Everything up-to-date|Already up to date|is up to date/i.test(output)) return action === "push" || action === "publish" ? "Nothing to push" : "Already up to date";
+  if (action === "abort") return "Aborted; " + (branch || "the branch") + " is back where it was before";
   if (action === "merge") return "Merged the base into " + branch;
   if (action === "rebase") return "Rebased " + branch + "; pushing it now needs a force push, which the panel won't do";
   if (action === "pull") return range ? "Pulled " + range[1] + ".." + range[2] : "Pulled";
@@ -213,6 +217,18 @@ export function syncFailure(action: SyncKind, output: string): string {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  orca.commands.register("changes-and-pr.open", async () => {
+    const cli = process.env.ORCA_CLI_COMMAND || "orca";
+    const args = ["--environment", "local", "--json"];
+    const { result } = JSON.parse(await command(cli, ["plugin", "list", ...args], homedir())) as {
+      result: { plugins: { pluginKey: string; status: string }[] };
+    };
+    const enabled = new Set(result.plugins.filter(p => p.status === "running" || p.status === "idle").map(p => p.pluginKey));
+    const key = ["local.changes-and-pr-sidebar", "andypeters.changes-and-pr-sidebar"].find(key => enabled.has(key));
+    if (!key) throw new Error("Changes and PR is not enabled in Orca");
+    await command(cli, ["plugin", "open", key, ...args], homedir());
+  });
+
   const cache = new Map<string, Snapshot>();
   const pending = new Map<string, Promise<Snapshot>>();
   async function target(): Promise<Target> {
@@ -293,6 +309,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     })();
     pending.set(k, task);
     try { return await task; } finally { pending.delete(k); }
+  });
+  // Every local worktree's pull request, from one gh pr list per repository, matched by branch. The panel draws the PR
+  // number and title from it the moment a worktree is selected, before the full snapshot. Kept for a minute.
+  let prIndex: { at: number; prs: Record<string, PrHint> } | null = null, prIndexPending: Promise<Record<string, PrHint>> | null = null;
+  orca.panels.handle("prIndex", async () => {
+    if (prIndex && Date.now() - prIndex.at < 60000) return { prs: prIndex.prs };
+    prIndexPending ||= (async () => {
+      const { workspaces } = await orca.host.call("workspace.list");
+      const rows = workspaces.filter(w => w.kind === "worktree" && w.branch && (w.hostId === "local" || w.hostId === null) && w.path.startsWith("/"));
+      const byProject = new Map<string, typeof rows>();
+      for (const w of rows) { const k = w.projectId || w.path; byProject.set(k, [...(byProject.get(k) || []), w]); }
+      const prs: Record<string, PrHint> = {};
+      await Promise.all([...byProject.values()].slice(0, 20).map(async group => {
+        const cwd = (await Promise.all(group.map(async w => (await access(w.path).then(() => true, () => false)) ? w.path : ""))).find(Boolean);
+        if (!cwd) return;
+        const r = await run("gh", ["pr", "list", "--state", "all", "--limit", "200", "--json", "number,title,state,isDraft,headRefName"], cwd, { timeout: 20000, cap: 1048576 }).catch(() => null);
+        if (!r || r.code !== 0) return;
+        let list: (PrHint & { headRefName: string })[] = [];
+        try { list = JSON.parse(r.stdout); } catch { return; }
+        // Newest first from gh; an open PR wins over an older closed or merged one on the same branch.
+        const pick = new Map<string, PrHint>();
+        for (const p of list) { const had = pick.get(p.headRefName); if (!had || (had.state !== "OPEN" && p.state === "OPEN")) pick.set(p.headRefName, { number: p.number, title: String(p.title).slice(0, 300), state: p.state, isDraft: Boolean(p.isDraft) }); }
+        for (const w of group) { const hit = pick.get(w.branch!); if (hit) prs[w.id] = hit; }
+      }));
+      prIndex = { at: Date.now(), prs };
+      return prs;
+    })().finally(() => { prIndexPending = null; });
+    return { prs: await prIndexPending };
   });
   async function validateFile(t: Target, file: FileChange) {
     await validate(t);
@@ -405,12 +449,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   const syncing = new Set<string>();
   orca.panels.handle("sync", async ({ target: expected, action }) => {
     const t = await validate(expected);
-    if (!["push", "pull", "publish", "merge", "rebase"].includes(action)) throw new Error("Unknown sync action");
+    if (!["push", "pull", "publish", "merge", "rebase", "abort"].includes(action)) throw new Error("Unknown sync action");
     if (syncing.has(t.id)) throw new Error("A Git run is already going for this workspace");
     const branch = (await git(t.path, ["branch", "--show-current"])).trim();
     const upstream = (await git(t.path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).catch(() => "")).trim();
     const base = action === "merge" || action === "rebase" ? cache.get(key(t))?.changes?.base || "" : "";
-    const plan = syncPlan(action, branch, upstream, upstream ? await tracking(t.path).catch(() => null) : null, base);
+    const op = action === "abort" ? await operation(t.path).catch(() => undefined) : undefined;
+    const plan = syncPlan(action, branch, upstream, upstream ? await tracking(t.path).catch(() => null) : null, base, op);
     if ("refuse" in plan) throw new Error(plan.refuse);
     if (base) {
       // Git refuses a rebase with local changes and a merge can trip over them; ask for a clean tree up front.
@@ -535,6 +580,59 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch (error) {
       const summary = message(error);
       await remember(t.id, { ...r, state: "failed", endedAt: Date.now(), lines: ["$ gh pr ready " + pr, "✗ " + summary] });
+      return { ok: false, summary };
+    }
+  });
+  // Close PR, after the person confirmed: gh pr close in the worker, no agent. Same re-read and footer entry as
+  // markReady; the branch is kept.
+  orca.panels.handle("closePr", async ({ target: expected, pr }) => {
+    const t = await validate(expected);
+    const override = String(await orca.storage.get("pr:" + t.id) || "");
+    const selector = override || await prBranch(t.path);
+    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state"], t.path)) as { number: number; url: string; state: string };
+    if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
+    if (current.state !== "OPEN") return { ok: true, summary: "#" + pr + " is already " + current.state.toLowerCase() };
+    const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: "Close #" + pr, startedAt: Date.now(), state: "working" };
+    await remember(t.id, r);
+    try {
+      const result = await run("gh", ["pr", "close", current.url], t.path, { timeout: 60000 });
+      const output = result.stdout + result.stderr, ok = result.code === 0;
+      const summary = ok ? "Closed #" + pr : (output.trim().split("\n").filter(Boolean).pop() || "gh pr close failed").slice(0, 200);
+      await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr close " + pr + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
+      cache.delete(key(t));
+      return { ok, summary };
+    } catch (error) {
+      const summary = message(error);
+      await remember(t.id, { ...r, state: "failed", endedAt: Date.now(), lines: ["$ gh pr close " + pr, "✗ " + summary] });
+      return { ok: false, summary };
+    }
+  });
+  // Edit the PR title or description from the card: gh pr edit --title / --body in the worker, no agent, with the same re-read as Close PR.
+  orca.panels.handle("editPr", async ({ target: expected, pr, title: raw, body: rawBody }) => {
+    const t = await validate(expected);
+    const title = raw === undefined ? undefined : String(raw).replace(/\s+/g, " ").trim().slice(0, 256);
+    const body = rawBody === undefined ? undefined : String(rawBody).slice(0, 20000);
+    if (title === undefined && body === undefined) throw new Error("Nothing to change");
+    if (title !== undefined && !title) throw new Error("The title can't be empty");
+    const what = title !== undefined ? "Rename" : "Edit the description of";
+    const args = [...(title !== undefined ? ["--title", title] : []), ...(body !== undefined ? ["--body", body] : [])];
+    const override = String(await orca.storage.get("pr:" + t.id) || "");
+    const selector = override || await prBranch(t.path);
+    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state"], t.path)) as { number: number; url: string; state: string };
+    if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
+    if (current.state !== "OPEN") throw new Error("Pull request #" + pr + " is no longer open");
+    const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: what + " #" + pr, startedAt: Date.now(), state: "working" };
+    await remember(t.id, r);
+    try {
+      const result = await run("gh", ["pr", "edit", current.url, ...args], t.path, { timeout: 60000 });
+      const output = result.stdout + result.stderr, ok = result.code === 0;
+      const summary = ok ? (title !== undefined ? "Renamed #" : "Updated the description of #") + pr : (output.trim().split("\n").filter(Boolean).pop() || "gh pr edit failed").slice(0, 200);
+      await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr edit " + pr + " --title" + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
+      cache.delete(key(t));
+      return { ok, summary };
+    } catch (error) {
+      const summary = message(error);
+      await remember(t.id, { ...r, state: "failed", endedAt: Date.now(), lines: ["$ gh pr edit " + pr, "✗ " + summary] });
       return { ok: false, summary };
     }
   });

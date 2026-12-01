@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test": "orca plugin test ."
   },
   "devDependencies": {
     "typescript": "^5.9.3",

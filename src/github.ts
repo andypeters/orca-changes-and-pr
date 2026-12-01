@@ -45,6 +45,7 @@ export async function pullRequest(cwd: string, override: string): Promise<PullRe
   // Each reviewer's latest review state; review bodies are dropped.
   const reviews = (parsed.latestReviews || []).slice(0, 20).map(r => ({ login: cap(r.author?.login, 60) || "unknown", state: cap(r.state, 40) || "", submittedAt: cap(r.submittedAt, 40) }));
   const statusCheckRollup = (parsed.statusCheckRollup || []).slice(0, 100).map(trimCheck);
+  parsed.description = (parsed.body || "").slice(0, 20000);
   delete parsed.body; delete parsed.closingIssuesReferences; delete parsed.latestReviews;
   const pr: PullRequest = { ...parsed, statusCheckRollup, reviews, issues, linearUrls, at: Date.now() };
   const match = /^https:\/\/github.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/.exec(pr.url);

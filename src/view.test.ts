@@ -89,6 +89,9 @@ test("finds a Linear key in the branch and links it from the PR or the workspace
   assert.deepEqual(issueBadges("andypeters/web-123-x", pr, "").map(b => [b.kind, b.label, b.url]), [["linear", "WEB-123", "https://linear.app/acme/issue/WEB-123/ship"], ["github", "#45", "https://github.com/o/r/issues/45"]]);
   assert.equal(issueBadges("web-9-x", undefined, "acme")[0].url, "https://linear.app/acme/issue/WEB-9");
   assert.equal(issueBadges("web-9-x", undefined, "")[0].url, null);
+  const titled = { number: 7, title: "Fix login (APP-12) and #8, see #7", url: "https://github.com/o/r/pull/7", issues: [], linearUrls: [] } as unknown as PullRequest;
+  assert.deepEqual(issueBadges("main", titled, "acme").map(b => [b.label, b.url]), [["APP-12", "https://linear.app/acme/issue/APP-12"], ["#8", "https://github.com/o/r/issues/8"]]);
+  assert.deepEqual(issueBadges("main", { ...titled, title: "Bump utf-8 handling" }, "acme"), []);
 });
 
 const target = { id: "w", projectId: "p", hostId: "local", path: "/x", name: "x" };
@@ -148,7 +151,7 @@ test("names what stands between a published branch and a pull request", () => {
   const unpushed = prEmpty({ target, changes: { ...c, upstreamAhead: 2 }, prError: none })!;
   assert.equal(unpushed.body, "topic is on GitHub. 2 unpushed commits aren't included until pushed."); assert.equal(unpushed.action?.does, "create-pr"); assert.equal(unpushed.auto?.does, "create-pr-auto");
   const ready = prEmpty({ target, changes: c, prError: none })!;
-  assert.equal(ready.action?.does, "create-pr"); assert.equal(ready.auto?.does, "create-pr-auto");
+  assert.equal(ready.action?.does, "create-pr"); assert.equal(ready.auto?.does, "create-pr-auto"); assert.equal(ready.auto?.label, "Auto create"); assert.equal(ready.secondary, undefined);
   const empty = prEmpty({ target, changes: { ...c, ahead: 0 }, prError: none })!;
   assert.match(empty.body, /no commits that main doesn't have/); assert.equal(empty.action, undefined);
 });

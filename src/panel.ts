@@ -1,9 +1,9 @@
 // HTML panel. Styled to match Orca's stock Changes list; colours and fonts come from the --orca-* theme variables.
 // Every value from Git or GitHub is written with textContent, never innerHTML.
-import type { Snapshot, FileChange, Target, PullRequest, AgentRequest, MergeMethod, Check, Step, Session, Commit, Comment, Routes, RouteGroup, AgentChoice, Route } from "./protocol";
+import type { Snapshot, FileChange, Target, PullRequest, AgentRequest, MergeMethod, Check, Step, Session, Commit, Comment, Routes, RouteGroup, AgentChoice, Route, PrHint } from "./protocol";
 import { graphRows, mergeReadiness, localGap } from "./view";
 import { promptChoices } from "./view";
-import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice } from "./view";
+import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice, type Tone, type IssueBadge } from "./view";
 
 const CSS = `
 :root { color-scheme: dark; --add: #73c991; --mod: #e2c08d; --del: #e5534b; --ren: #73c991; --con: #e5534b; --plus: #81b88b; --merged: #a371f7; --diff-add: rgba(115, 201, 145, 0.12); --diff-del: rgba(229, 83, 75, 0.13); --diff-add-gutter: rgba(115, 201, 145, 0.22); --diff-del-gutter: rgba(229, 83, 75, 0.24); }
@@ -23,6 +23,9 @@ svg { flex: none; display: block; }
 .badge.link { cursor: pointer; color: var(--orca-foreground); }
 .badge.link:hover { background: var(--orca-accent); }
 .badge.linear svg { color: #5e6ad2; }
+.badge.more { padding: 0 5px; }
+.issues-menu { top: 24px; min-width: 140px; }
+.issues-menu .m-item svg.linear-mark { color: #5e6ad2; }
 .proj-img { flex: none; width: 15px; height: 15px; border-radius: 4px; object-fit: cover; }
 /* Title block like Orca's Agent Session History header: workspace name, branch beneath, actions centred on the right. */
 .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
@@ -32,16 +35,21 @@ svg { flex: none; display: block; }
 .t-line .rename-btn, .t-line .auto-btn { opacity: 0; width: 20px; height: 20px; flex: none; }
 .t-line:hover .auto-btn, .t-line:focus-within .auto-btn { opacity: 1; }
 .t-line:hover .rename-btn, .t-line:focus-within .rename-btn { opacity: 1; }
+.prcard-title.t-line { display: flex; align-items: flex-start; gap: 4px; }
+.prcard-title.t-line .rename-btn { margin-top: -1px; }
 .rename-form { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .rename-form input { flex: 1; min-width: 0; height: 24px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--orca-input); background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); color: var(--orca-foreground); font: inherit; font-size: 13px; font-weight: 600; }
 .rename-form input:focus { outline: 1px solid var(--orca-ring); }
 .rename-form .save { flex: none; height: 24px; padding: 0 10px; border-radius: 6px; background: var(--orca-foreground); color: var(--orca-background); font-size: 12px; font-weight: 500; }
 .rename-form .save:disabled { opacity: 0.5; }
+.pr-title-form input { font-weight: 400; font-size: 12.5px; }
 /* Branch icon: neutral for now; reserved for a branch or worktree status colour later. */
 .branch-status { opacity: 0.85; margin: 0 1px; }
-.pr-chip { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); }
+.t-line > .t-sub { flex: 1; min-width: 0; }
+.pr-chip { flex: none; margin-left: 12px; margin-right: -6px; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); cursor: pointer; }
+.pr-chip:hover { background: var(--orca-accent); }
 .pr-chip .num { color: color-mix(in srgb, var(--orca-foreground) 80%, transparent); }
-.pr-chip:hover .num { text-decoration: underline; }
+.pr-chip:hover .num { color: var(--orca-foreground); }
 .pr-chip.pr-open svg { color: var(--add); }
 .pr-chip.pr-merged svg { color: var(--merged); }
 .pr-chip.pr-closed svg { color: var(--del); }
@@ -105,6 +113,18 @@ svg { flex: none; display: block; }
 .empty .e-actions .e-action { margin-top: 0; }
 .empty .e-link { font-size: 12.5px; color: var(--orca-muted-foreground); text-decoration: underline; text-underline-offset: 2px; }
 .empty .e-link:hover { color: var(--orca-foreground); }
+.empty.compact { flex-direction: row; align-items: center; gap: 8px; min-height: 42px; padding: 9px 10px 9px 14px; }
+.empty.compact .e-title { flex: 1; min-width: 0; gap: 7px; font-size: 12px; line-height: 18px; }
+.empty.compact .e-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.empty.compact .e-title svg { width: 14px; height: 14px; color: var(--orca-muted-foreground); }
+.empty.compact .e-body, .empty.compact .e-detail { display: none; }
+.empty.compact .e-actions { flex: none; gap: 8px; margin: 0; }
+.empty.compact .e-action { height: 24px; margin: 0; padding: 0 7px; border-radius: 5px; background: var(--orca-accent); color: var(--orca-foreground); font-size: 12px; }
+.empty.compact .e-auto, .empty.compact .e-link { font-size: 12px; }
+.prcard .empty.compact { padding: 16px 10px 16px 14px; min-height: 56px; }
+.create-split .main { padding: 0 9px; }
+.create-split .main.busy:disabled { color: var(--orca-foreground); }
+
 .preview { margin: 8px 10px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 6px); overflow: hidden; }
 .preview-head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-bottom: 1px solid var(--orca-border); background: var(--orca-card); }
 .preview-head .label { flex: 1; min-width: 0; }
@@ -132,13 +152,12 @@ svg { flex: none; display: block; }
 .prcard-icon.pr-open { color: var(--add); } .prcard-icon.pr-merged { color: var(--merged); } .prcard-icon.pr-closed { color: var(--del); }
 .prcard-num { font-size: 12.5px; font-weight: 600; color: var(--orca-foreground); cursor: pointer; }
 .prcard-num:hover { text-decoration: underline; }
-.state { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid currentColor; }
+.state { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 4px; font-size: 9px; line-height: 1; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid currentColor; }
 .state.open { color: var(--add); background: color-mix(in srgb, var(--add) 12%, transparent); border-color: color-mix(in srgb, var(--add) 45%, transparent); }
 .state.draft { color: var(--orca-muted-foreground); background: var(--orca-muted); border-color: var(--orca-border); }
 .state.merged { color: var(--merged); background: color-mix(in srgb, var(--merged) 12%, transparent); border-color: color-mix(in srgb, var(--merged) 45%, transparent); }
 .state.closed { color: var(--del); background: color-mix(in srgb, var(--del) 12%, transparent); border-color: color-mix(in srgb, var(--del) 45%, transparent); }
 .prcard-title { font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.prcard-time { font-size: 10.5px; color: var(--orca-muted-foreground); opacity: 0.8; }
 .prline { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px 0 14px; border-top: 1px solid var(--orca-border); font-size: 13px; color: var(--orca-muted-foreground); }
 .prline.toggle { cursor: pointer; user-select: none; }
 .prline.toggle:hover { background: color-mix(in srgb, var(--orca-accent) 50%, transparent); }
@@ -195,6 +214,10 @@ svg { flex: none; display: block; }
 .menu button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 5px; font-size: 12.5px; }
 .menu button:hover { background: var(--orca-accent); }
 .menu .tick { display: inline-flex; align-items: center; width: 18px; vertical-align: -1px; }
+.menu .m-item { display: flex; align-items: center; gap: 8px; }
+.menu .m-item svg { flex: none; color: var(--orca-muted-foreground); }
+.menu .m-item.t-del svg { color: var(--del); }
+.menu .m-sep { height: 1px; margin: 4px -4px; background: var(--orca-border); }
 .menu button:disabled { opacity: 0.4; cursor: default; background: none; }
 .prform { padding: 12px 10px 14px 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--orca-border); }
 .prform-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
@@ -234,9 +257,8 @@ svg { flex: none; display: block; }
 .tab:focus-visible { outline: 1px solid var(--orca-ring); }
 .tab .n { font-variant-numeric: tabular-nums; opacity: 0.75; }
 .tab .flag { width: 6px; height: 6px; border-radius: 50%; background: var(--del); }
-.tab .flag.warning, .pr-chip .flag.warning { background: var(--mod); }
-.tab .flag.success, .pr-chip .flag.success { background: var(--add); }
-.pr-chip .flag { width: 6px; height: 6px; border-radius: 50%; background: var(--del); }
+.tab .flag.warning { background: var(--mod); }
+.tab .flag.success { background: var(--add); }
 .ready-line { display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; line-height: 1.4; color: var(--orca-muted-foreground); }
 .ready-line svg { flex: none; margin-top: 2px; }
 .ready-line.warn { color: color-mix(in srgb, var(--mod) 75%, var(--orca-muted-foreground)); line-height: 1.3; }
@@ -250,7 +272,15 @@ svg { flex: none; display: block; }
 .alert .a-text { flex: 1; min-width: 0; }
 .alert .a-title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--orca-foreground); }
 .alert .a-body { font-size: 12px; line-height: 17px; color: var(--orca-muted-foreground); }
+.alert.compact { gap: 7px; padding: 9px 10px 9px 14px; }
+.alert.compact > svg { align-self: center; margin: 0; color: var(--orca-muted-foreground); }
+.alert.compact .a-title { font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alert.compact .a-body { display: none; }
+.alert.compact .agent-btn { height: 24px; gap: 4px; padding: 0 7px; border-radius: 5px; background: var(--orca-accent); color: var(--orca-foreground); font-size: 12px; }
+.alert.compact .agent-btn svg { width: 13px; height: 13px; }
 .t-amber { color: #fe9a00; }
+/* The shell drawn on a worktree switch, before its first snapshot, can't be clicked. */
+body.holding { pointer-events: none; }
 .agent-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 7px; background: color-mix(in srgb, var(--orca-foreground) 90%, var(--orca-background)); color: var(--orca-background); font-size: 13.5px; font-weight: 500; }
 .agent-btn:hover { opacity: 0.9; }
 .agent-btn:disabled { opacity: 0.5; cursor: default; }
@@ -380,10 +410,32 @@ img.cm-av { object-fit: cover; background: none; }
 .empty .e-link:disabled { opacity: 0.4; cursor: default; text-decoration-color: currentColor; }
 /* No checks: Orca's PR tab block, an 80px section with muted text centred in it, aligned just inside the PR icon. */
 .checks-empty.compact { height: 36px; }
-.checks-empty { display: flex; align-items: center; height: 80px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--orca-border); font-size: 12px; color: var(--orca-muted-foreground); }
+.ck-sum.ck-empty { cursor: default; }
+.ck-sum.ck-empty:hover { background: none; }
+.ck-sum.ck-empty .chev { visibility: hidden; }
+.desc-body { margin: 0; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
+.desc-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
+.desc-edit textarea { min-height: 60px; max-height: 480px; overflow-y: auto; resize: none; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--orca-input); background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); color: var(--orca-foreground); font: inherit; font-size: 12.5px; line-height: 1.5; }
+.desc-edit textarea:focus { outline: 1px solid var(--orca-ring); }
+.desc-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.desc-actions button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; }
+.desc-actions .save { background: var(--orca-foreground); color: var(--orca-background); }
+.desc-actions .save:disabled { opacity: 0.5; }
+.desc-actions .cancel { color: var(--orca-muted-foreground); }
+.desc-actions .cancel:hover { color: var(--orca-foreground); }
+.desc-head .rename-btn { opacity: 0; width: 20px; height: 20px; flex: none; margin-left: 6px; }
+.desc-head:hover .rename-btn, .desc-head:focus-within .rename-btn { opacity: 1; }
+.ck-explain { padding: 8px 12px 10px 33px; border-bottom: 1px solid var(--orca-border); font-size: 12px; line-height: 1.5; color: var(--orca-muted-foreground); }
+.ck-sum .ck-counts { display: inline-flex; align-items: center; gap: 12px; margin-left: 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ck-sum .ck-count { display: inline-flex; align-items: center; gap: 5px; margin-left: 0; font-size: 12px; color: var(--orca-muted-foreground); }
+.ck-sum .ck-count svg { flex: none; }
+.ck-sum .ck-status { margin-left: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-sum .ck-link { margin-left: auto; flex: none; }
+.ck-sum .ck-note + .ck-link { margin-left: 4px; }
+.checks-empty { display: flex; align-items: center; height: 36px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--orca-border); font-size: 12px; color: var(--orca-muted-foreground); }
 .ck-sum .ck-note { margin-left: auto; padding-left: 8px; font-family: var(--orca-font-mono, ui-monospace, monospace); font-size: 10.5px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Commits list rows: graph, message, then push/pull mark, age and short SHA on the right. */
-.c-row { display: flex; align-items: center; height: 24px; padding: 0 12px 0 7px; font-size: 12.5px; user-select: none; }
+.c-row { display: flex; align-items: center; height: 24px; padding: 0 12px 0 21px; font-size: 12.5px; user-select: none; }
 .c-row.link { cursor: pointer; }
 .c-more { display: block; height: 26px; padding: 0 12px 0 31px; font-size: 12px; color: var(--orca-muted-foreground); }
 .c-more:hover { color: var(--orca-foreground); }
@@ -399,7 +451,7 @@ img.cm-av { object-fit: cover; background: none; }
 
 // Icons: Lucide-style 24px stroke paths (ISC licence), tinted with currentColor.
 const PAGE = "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z M14 2v4a2 2 0 0 0 2 2h4";
-const PATHS: Record<Icon | "wand" | "check" | "loader" | "sparkles" | "alert" | "files" | "chevron-right" | "folder" | "folder-open" | "chevron" | "refresh" | "settings" | "close" | "up" | "down" | "open" | "branch" | "pr" | "check-circle" | "x-circle" | "clock" | "dot-circle" | "eye" | "comment" | "list" | "tree" | "diff" | "trash" | "more" | "ready" | "merge" | "arrow-up" | "arrow-down" | "rebase" | "pencil" | "linear" | "cloud-up", string> = {
+const PATHS: Record<Icon | "wand" | "check" | "loader" | "sparkles" | "alert" | "files" | "chevron-right" | "folder" | "folder-open" | "chevron" | "refresh" | "settings" | "close" | "up" | "down" | "open" | "branch" | "pr" | "check-circle" | "x-circle" | "clock" | "dot-circle" | "eye" | "comment" | "list" | "tree" | "diff" | "trash" | "more" | "ready" | "merge" | "arrow-up" | "arrow-down" | "rebase" | "pencil" | "linear" | "cloud-up" | "pr-close", string> = {
   // Lucide wand-sparkles.
   wand: "m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72 M14 7l3 3 M5 6v4 M19 14v4 M10 2v2 M7 8H3 M21 16h-4 M11 3H9",
   check: "M20 6 9 17l-5-5",
@@ -408,6 +460,7 @@ const PATHS: Record<Icon | "wand" | "check" | "loader" | "sparkles" | "alert" | 
   alert: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3 M12 9v4 M12 17h.01",
   files: "M20 7h-3a2 2 0 0 1-2-2V2 M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8",
   "chevron-right": "m9 18 6-6-6-6",
+  "pr-close": "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 9v12 M18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M18 11v4 M15 3l6 6 M21 3l-6 6",
   pr: "M18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M13 6h3a2 2 0 0 1 2 2v7 M6 9v12",
   trash: "M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6",
   more: "M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
@@ -479,7 +532,7 @@ let filter = "all";
 const closedFolders = new Set<string>();
 const closedSections = new Set<string>();
 let checksExpanded: boolean | null = null;
-let commentsOpen = false, commentFilter: "all" | "humans" | "bots" = "all";
+let descriptionOpen = false, commentsOpen = false, commentFilter: "all" | "humans" | "bots" = "all";
 // Tabs under the pull request card: Local (changes), Remote (conflicts and GitHub checks), Reviews. Remembered in storage.
 type Tab = "local" | "remote";
 let tab: Tab = "local";
@@ -487,16 +540,17 @@ let tab: Tab = "local";
 // workspace. A workspace seen for the first time starts with Comments and both Commits lists collapsed. Individual
 // check rows always start collapsed.
 let sectionsFor = "";
-function saveSections() { if (sectionsFor) void orca.storage.set("sections:" + sectionsFor, { closed: [...closedSections], commits: [...openCommitSections], checks: checksExpanded, comments: commentsOpen, commentFilter }).catch(() => undefined); }
+function saveSections() { if (sectionsFor) void orca.storage.set("sections:" + sectionsFor, { closed: [...closedSections], commits: [...openCommitSections], checks: checksExpanded, description: descriptionOpen, comments: commentsOpen, commentFilter }).catch(() => undefined); }
 function loadSections(id: string) {
   sectionsFor = id;
-  closedSections.clear(); openCommitSections.clear(); checksExpanded = null; commentsOpen = false; commentFilter = "all";
+  closedSections.clear(); openCommitSections.clear(); checksExpanded = null; descriptionOpen = false; commentsOpen = false; commentFilter = "all";
   void orca.storage.get("sections:" + id).then(v => {
-    const x = v as { closed?: unknown; commits?: unknown; checks?: unknown; comments?: unknown; commentFilter?: unknown } | null;
+    const x = v as { closed?: unknown; commits?: unknown; checks?: unknown; description?: unknown; comments?: unknown; commentFilter?: unknown } | null;
     if (sectionsFor !== id || !x || typeof x !== "object") return;
     if (Array.isArray(x.closed)) for (const t of x.closed) if (typeof t === "string") closedSections.add(t);
     if (Array.isArray(x.commits)) for (const t of x.commits) if (typeof t === "string") openCommitSections.add(t);
     if (typeof x.checks === "boolean") checksExpanded = x.checks;
+    if (typeof x.description === "boolean") descriptionOpen = x.description;
     if (typeof x.comments === "boolean") commentsOpen = x.comments;
     if (x.commentFilter === "all" || x.commentFilter === "humans" || x.commentFilter === "bots") commentFilter = x.commentFilter;
     render(true);
@@ -511,6 +565,24 @@ let generation = 0, patchGeneration = 0, lastRendered = "";
 // Right after a load or a workspace switch, Orca can report a focused workspace its list doesn't have yet. Treat that
 // as loading for a short grace period instead of flashing "Workspace not found".
 let settledAt = Date.now();
+// Last snapshot and agent sessions per workspace, so switching back to a worktree draws it at once and refreshes
+// behind it instead of flashing the empty view. Capped; the oldest entry goes first.
+const snapCache = new Map<string, Snapshot>(), sessionCache = new Map<string, Session[]>();
+function remember<T>(m: Map<string, T>, id: string, v: T) { m.delete(id); m.set(id, v); if (m.size > 30) m.delete(m.keys().next().value!); }
+// Switching to a worktree with nothing cached draws a shell straight away: the name and branch from Orca's event and
+// the PR number and title from the PR index, with placeholders for the rest. It can't be clicked (it has no real
+// target for actions) and goes away with the first snapshot.
+let shell: { branch: string } | null = null;
+// The branch Orca named on the last switch, shown until Git reports one (even if GitHub answers first).
+let eventBranch = "";
+function endShell() { if (!shell) return; shell = null; document.body.classList.remove("holding"); }
+let prHints = new Map<string, PrHint>();
+async function loadPrHints() {
+  try { prHints = new Map(Object.entries((await orca.plugin.request("prIndex", {}, { timeoutMs: 60000 })).prs)); render(); }
+  catch { /* keep the last index; GitHub's full answer still arrives */ }
+}
+// The PR index entry for the shown worktree, while its full PR hasn't loaded.
+function prHint(s: Snapshot) { return !s.pr && !s.prError && s.target ? prHints.get(s.target.id) : undefined; }
 const GRACE_MS = 15000;
 
 async function loadPatch(t: Target, f: FileChange) {
@@ -529,7 +601,14 @@ async function refresh(pr: boolean, force = false) {
     const result = await orca.plugin.request("snapshot", { pr, force }, { timeoutMs: 120000 });
     if (g !== generation) return;
     if (data.target?.id !== result.target?.id) { selected = null; preview = null; ++patchGeneration; }
-    data = { ...data, ...result };
+    // The worker clears fields (prError once a PR is found, pr once it's gone) by leaving them out, and JSON drops
+    // them, so a plain spread would keep the old values. Reset the fields this kind of snapshot owns first.
+    const owned = pr ? ["pr", "prError", "runs", "runsSha", "runsBranch", "runsError"] as const : ["changes", "gitError"] as const;
+    const base: Snapshot = { ...data };
+    if (data.target?.id === result.target?.id) for (const k of owned) delete base[k];
+    data = { ...base, ...result };
+    if (data.target) remember(snapCache, data.target.id, data);
+    endShell();
     if (errorFromRefresh) { error = ""; errorFromRefresh = false; }
     if (configBox.hidden) urlInput.value = result.override || "";
     render();
@@ -537,7 +616,7 @@ async function refresh(pr: boolean, force = false) {
       const still = result.changes?.files.find(x => fileKey(x) === fileKey(selected!));
       if (still) await loadPatch(result.target, still); else { selected = null; preview = null; render(); }
     }
-  } catch (e) { if (g === generation) { error = String(e instanceof Error ? e.message : e); errorFromRefresh = true; render(true); } }
+  } catch (e) { if (g === generation) { endShell(); error = String(e instanceof Error ? e.message : e); errorFromRefresh = true; render(true); } }
 }
 let revealPreview = false;
 function choose(t: Target, f: FileChange) { selected = f; revealPreview = true; void loadPatch(t, f); }
@@ -613,10 +692,8 @@ const projIconSlot = el("span", { style: "display:inline-flex" }, icon("folder",
 // Regenerate the name like the workspace-title-shortcut plugin.
 const autoBtn = iconButton("wand", "Regenerate the name from the pull request title, a linked issue, the branch or the latest commit", () => void autoName(), false, 12);
 autoBtn.classList.add("auto-btn");
-// Refresh shows on hover beside the rename and reset icons; issue badges sit at the line's right end.
-const refreshBtn = iconButton("refresh", "Refresh", () => { error = ""; void refresh(false); void refresh(true, true); }, false, 12);
-refreshBtn.classList.add("auto-btn");
-const titleLine = el("div", { class: "t-line" }, projIconSlot, wsLabel, renameBtn, autoBtn, refreshBtn, renameForm);
+// Rename and regenerate show on hover; issue badges sit at the line's right end.
+const titleLine = el("div", { class: "t-line" }, projIconSlot, wsLabel, renameBtn, autoBtn, renameForm);
 async function autoName() {
   const t = data.target;
   if (!t) return;
@@ -654,13 +731,44 @@ readRoutes();
 orca.settings.onDidChange(({ key }) => { if (key === "agent") readRoutes(); });
 void orca.settings.get("linearWorkspace").then(v => { linearWorkspace = typeof v === "string" ? v : ""; render(true); }).catch(() => undefined);
 orca.settings.onDidChange(({ key }) => { if (key === "linearWorkspace") void orca.settings.get("linearWorkspace").then(v => { linearWorkspace = typeof v === "string" ? v : ""; render(true); }); });
+// Linear links also come from PR comments (Linear's bot posts one), and the workspace from any Linear link seen is
+// remembered, so a badge can link even when the setting is empty and this PR has no link.
+let learnedLinear = "", issuesMenuOpen = false;
+void orca.storage.get("linearSlug").then(v => { if (typeof v === "string") { learnedLinear = v; render(true); } }).catch(() => undefined);
 function drawBadges(branch: string, pr: PullRequest | undefined) {
-  badgeSlot.replaceChildren(...issueBadges(branch, pr, linearWorkspace).map(b => {
-    const node = el("span", { class: "badge " + b.kind + (b.url ? " link" : ""), title: b.hint, role: b.url ? "link" : "note", tabindex: b.url ? "0" : "-1" },
-      b.kind === "linear" ? icon("linear", 11) : githubMark(11), b.label);
-    if (b.url) { const url = b.url; node.addEventListener("click", () => void orca.shell?.openExternal(url)); node.addEventListener("keydown", e => { if (e.key === "Enter") void orca.shell?.openExternal(url); }); }
-    return node;
-  }));
+  const pattern = /https:\/\/linear\.app\/[\w-]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+/g;
+  const fromComments = (pr?.commentList || []).flatMap(x => x.body.match(pattern) || []);
+  const withLinks = pr && fromComments.length ? { ...pr, linearUrls: [...new Set([...(pr.linearUrls || []), ...fromComments])] } : pr;
+  const seen = /^https:\/\/linear\.app\/([\w-]+)\//.exec(withLinks?.linearUrls?.[0] || "")?.[1];
+  if (seen && seen !== learnedLinear) { learnedLinear = seen; void orca.storage.set("linearSlug", seen).catch(() => undefined); }
+  const badges = issueBadges(branch, withLinks, linearWorkspace.trim() || learnedLinear);
+  const open = (url: string) => { issuesMenuOpen = false; void orca.shell?.openExternal(url); render(true); };
+  const mark = (b: IssueBadge) => b.kind === "linear" ? icon("linear", 11, "linear-mark") : githubMark(11);
+  // One badge (the branch's own issue comes first), then "+N" for the rest; it lists them all on hover and opens a
+  // menu of links on click.
+  const first = badges[0], rest = badges.slice(1);
+  const nodes: Node[] = [];
+  if (first) {
+    const node = el("span", { class: "badge " + first.kind + (first.url ? " link" : ""), title: first.hint, role: first.url ? "link" : "note", tabindex: first.url ? "0" : "-1" }, mark(first), first.label);
+    if (first.url) { const url = first.url; node.addEventListener("click", () => open(url)); node.addEventListener("keydown", e => { if (e.key === "Enter") open(url); }); }
+    nodes.push(node);
+  }
+  if (rest.length) {
+    const more = el("button", { class: "badge link more", title: badges.length + " issues: " + badges.map(b => b.label).join(", "), "aria-haspopup": "menu", "aria-expanded": String(issuesMenuOpen) }, "+" + rest.length);
+    more.addEventListener("click", () => { issuesMenuOpen = !issuesMenuOpen; render(true); });
+    const wrap = el("span", { class: "menu-wrap" }, more);
+    if (issuesMenuOpen) {
+      const list = el("div", { class: "menu issues-menu", role: "menu" });
+      for (const b of badges) {
+        const item = el("button", { role: "menuitem", class: "m-item", title: b.hint }, mark(b), b.label);
+        if (b.url) { const url = b.url; item.addEventListener("click", () => open(url)); } else item.disabled = true;
+        list.append(item);
+      }
+      wrap.append(list);
+    }
+    nodes.push(wrap);
+  }
+  badgeSlot.replaceChildren(...nodes);
   badgeSlot.hidden = !badgeSlot.childNodes.length;
 }
 // GitHub mark: Octicons "mark-github" (MIT), drawn filled.
@@ -675,10 +783,10 @@ function githubMark(size: number) {
 function startRename() {
   if (!data.target) return;
   renameInput.value = data.target.name;
-  wsLabel.hidden = true; renameBtn.hidden = true; autoBtn.hidden = true; refreshBtn.hidden = true; renameForm.hidden = false;
+  wsLabel.hidden = true; renameBtn.hidden = true; autoBtn.hidden = true; renameForm.hidden = false;
   renameInput.focus(); renameInput.select();
 }
-function endRename() { wsLabel.hidden = false; renameBtn.hidden = false; autoBtn.hidden = false; refreshBtn.hidden = false; renameForm.hidden = true; }
+function endRename() { wsLabel.hidden = false; renameBtn.hidden = false; autoBtn.hidden = false; renameForm.hidden = true; }
 async function saveRename() {
   const t = data.target, name = renameInput.value.trim();
   if (!t || !name || name === t.name) { endRename(); return; }
@@ -694,24 +802,30 @@ renameSave.addEventListener("click", () => void saveRename());
 renameInput.addEventListener("keydown", e => { if (e.key === "Enter") void saveRename(); if (e.key === "Escape") endRename(); });
 const errorSlot = el("div");
 const tabsBar = el("div", { class: "tabs", role: "tablist", "aria-label": "Pull request sections" });
-const localAlert = el("div");
 const filterRow = el("div", { class: "filter-row" }, el("label", { class: "picker" }, pickerLabel, icon("chevron", 12, "chev"), select), total, el("div", { class: "spacer" }), viewToggle);
-const localPane = el("div", { role: "tabpanel" }, localAlert, filterRow, content);
+const localPane = el("div", { role: "tabpanel" }, filterRow, content);
 const remoteBody = el("div");
 const remotePane = el("div", { role: "tabpanel" }, prSlot, configBox, remoteBody);
 // Agent and sync notices sit under the tabs so they show on Local and Remote alike.
 const noticeSlot = el("div");
-// Compact PR status on the branch line, right-aligned: icon, number and state. Opens Remote, where the full card is.
+// Compact PR status on the branch line, right-aligned: the icon (coloured by state) and number. Opens Remote, where the full card is.
 const prChip = el("button", { class: "pr-chip", hidden: "" });
-prChip.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
-function drawPrChip(p: PullRequest | undefined) {
+prChip.addEventListener("click", () => openRemote());
+// Switching to Remote fetches the PR right away when it's more than 10 seconds old, so checks and comments are
+// current when you look; otherwise it refreshes every minute and after the panel's own actions.
+function openRemote() {
+  if (tab !== "remote") { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); }
+  if (data.target && Date.now() - (data.pr?.at || lastPr) > 10000) { lastPr = Date.now(); void refresh(true, true); }
+  render(true);
+}
+function drawPrChip(p: PullRequest | PrHint | undefined) {
   prChip.hidden = !p;
   if (!p) { prChip.replaceChildren(); return; }
   const st = p.isDraft ? "draft" : p.state.toLowerCase();
   prChip.className = "pr-chip pr-" + st;
   prChip.title = "#" + p.number + " " + p.title.slice(0, 300) + " (" + (p.isDraft ? "Draft" : titleCase(p.state)) + "; open Remote for details)";
-  const ready = mergeReadiness(p, conflictsResolvedLocally(data));
-  prChip.replaceChildren(icon("pr", 13), el("span", { class: "num" }, "PR #" + p.number), ready ? el("span", { class: "flag " + ready, title: ready === "success" ? "Ready to merge" : ready === "danger" ? "Failing checks or conflicts" : "Checks running, or GitHub is blocking the merge" }) : "");
+  // No readiness dot: the Remote tab's dot and the PR card already say it.
+  prChip.replaceChildren(icon("pr", 13), el("span", { class: "num" }, "PR #" + p.number));
 }
 document.body.append(
   el("div", { class: "top" },
@@ -755,7 +869,7 @@ function drawTabs(s: Snapshot, fileCount: number) {
     const b = el("button", { class: "tab" + (tab === id ? " on" : ""), role: "tab", "aria-selected": String(tab === id), title: flag === "danger" ? (id === "local" ? "Conflicted files in this worktree" : "Failing checks or conflicts") : flag === "warning" ? "Checks still running" : "" },
       label, n ? el("span", { class: "n" }, n) : null, flag ? el("span", { class: "flag " + flag }) : null);
     if (id === "local" && !flags.local && gapCount(s)) b.title = gapText(localGap(s.changes)) + " not on GitHub yet";
-    b.addEventListener("click", () => { if (tab === id) return; tab = id; void orca.storage.set("tab", id).catch(() => undefined); render(true); });
+    b.addEventListener("click", () => { if (tab === id) return; if (id === "remote") { openRemote(); return; } tab = id; void orca.storage.set("tab", id).catch(() => undefined); render(true); });
     return b;
   }));
 }
@@ -770,7 +884,7 @@ function sectionHead(title: string, num: string, onToggle: () => void, open: boo
 function toggleSection(title: string) { if (!closedSections.delete(title)) closedSections.add(title); saveSections(); render(true); }
 
 function fileRow(t: Target, section: string, row: Row) {
-  const pad = String(8 + row.depth * 14 + (row.type === "file" ? 14 : 0)) + "px";
+  const pad = String(12 + row.depth * 12 + (row.type === "file" ? 12 : 0)) + "px";
   if (row.type === "dir") {
     const node = el("div", { class: "row dir" + (row.open ? "" : " closed"), role: "treeitem", tabindex: "0", "aria-expanded": String(row.open), style: "padding-left:" + pad },
       icon("chevron", 14, "chev"), icon(row.open ? "folder-open" : "folder", 15, "folder-icon"), el("span", { class: "name" }, row.name.slice(0, 500)),
@@ -826,8 +940,9 @@ function previewCard(t: Target, f: FileChange, order: FileChange[]) {
 }
 function emptyView(e: Empty, cls = "") {
   const box = el("div", { class: "empty" + (cls ? " " + cls : ""), role: "status" },
-    el("div", { class: "e-title" }, e.icon ? icon(e.icon, 16, "prcard-icon") : null, e.title), el("div", { class: "e-body" }, e.body),
+    el("div", { class: "e-title" }, e.icon ? icon(e.icon, 16, "prcard-icon") : null, el("span", {}, e.title)), el("div", { class: "e-body" }, e.body),
     e.detail ? el("div", { class: "e-detail" }, e.detail.slice(0, 600)) : null);
+  if (cls === "compact") box.setAttribute("title", [e.title, e.body, e.detail].filter(Boolean).join("\n"));
   const doAction = (does: Empty["action"] extends infer A ? A extends { does: infer D } ? D : never : never) => {
     if (does === "link-pr") { configBox.hidden = false; urlInput.focus(); }
     else if (does === "publish") void launch({ action: "publish" }, "publish the branch");
@@ -839,9 +954,24 @@ function emptyView(e: Empty, cls = "") {
     const row = el("div", { class: "e-actions" });
     // While Auto works, every choice here is disabled and Auto shows a spinner.
     const busy = Boolean(e.auto) && autoPrBusy();
-    if (e.action) { const a = e.action; const b = el("button", { class: "e-action" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
-    if (e.auto) { const a = e.auto; const b = el("button", { class: "e-auto" + (busy ? " busy" : ""), title: busy ? (AGENT_NAMES[agentSetting] || agentSetting) + " is creating the pull request; follow it in the activity footer" : (AGENT_NAMES[agentSetting] || agentSetting) + " writes the title and description and opens the pull request" }, busy ? icon("loader", 13, "spin") : icon("sparkles", 13), a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
-    if (e.secondary) { const a = e.secondary; const b = el("button", { class: "e-link" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
+    if (e.auto && e.action) {
+      // Split button: Auto create leads; the caret offers the form, as a ready or draft PR.
+      const a = e.auto, agent = AGENT_NAMES[agentSetting] || agentSetting;
+      const main = el("button", { class: "main" + (busy ? " busy" : ""), title: busy ? agent + " is creating the pull request; follow it in the activity footer" : agent + " writes the title and description and opens the pull request" }, busy ? icon("loader", 13, "spin") : icon("sparkles", 13), a.label);
+      main.disabled = busy; main.addEventListener("click", () => doAction(a.does));
+      const caret = el("button", { class: "caret", title: "More ways to create", "aria-haspopup": "menu" }, icon("down", 13));
+      caret.disabled = busy; caret.addEventListener("click", () => { createMenuOpen = !createMenuOpen; render(true); });
+      const wrap = el("div", { class: "sync-split create-split menu-wrap" }, main, caret);
+      if (createMenuOpen && !busy) {
+        const item = (label: string, draft: boolean) => { const b = el("button", {}, label); b.addEventListener("click", () => { createMenuOpen = false; prDraft.checked = draft; prDraft.dispatchEvent(new Event("change")); openPrForm(); }); return b; };
+        const link = el("button", {}, "Link a pull request"); link.addEventListener("click", () => { createMenuOpen = false; doAction("link-pr"); render(true); });
+        wrap.append(el("div", { class: "menu", role: "menu" }, item("Create PR", false), item("Create draft PR", true), link));
+      }
+      row.append(wrap);
+    } else {
+      if (e.action) { const a = e.action; const b = el("button", { class: "e-action" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
+      if (e.secondary) { const a = e.secondary; const b = el("button", { class: "e-link" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
+    }
     box.append(row);
   }
   return box;
@@ -853,11 +983,10 @@ function callout(text: string, title?: string, danger = false) {
 // Successes clear after 12 seconds; failures stay until the next action or a dismiss click.
 // noticeFor: the workspace the notice is about; switching to another workspace clears it.
 let notice = "", noticeTone: "success" | "danger" = "success", noticeTerminal = "", noticeFor = "", noticeTimer: ReturnType<typeof setTimeout> | undefined;
-let menuOpen = false, confirmDelete = false, mergeMenuOpen = false, confirmMerge = false, merging = false;
+let menuOpen = false, confirmDelete = false, confirmAbort = false, mergeMenuOpen = false, merging = false;
 let mergeMethod: MergeMethod = "merge";
 void orca.storage.get("mergeMethod").then(v => { if (v === "merge" || v === "squash" || v === "rebase") { mergeMethod = v; render(true); } }).catch(() => undefined);
 const MERGE_LABELS: Record<MergeMethod, string> = { merge: "Create merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
-const MERGE_CONFIRM: Record<MergeMethod, string> = { merge: "with a merge commit", squash: "as one squashed commit", rebase: "by rebasing its commits" };
 async function mergePr(p: PullRequest) {
   const t = data.target;
   if (!t) return;
@@ -867,7 +996,7 @@ async function mergePr(p: PullRequest) {
     showNotice("success", "Merged #" + p.number + " (" + MERGE_LABELS[mergeMethod].toLowerCase() + ").");
     void refresh(true, true);
   } catch (e) { showNotice("danger", "Couldn't merge #" + p.number + ": " + reason(e)); }
-  merging = false; confirmMerge = false;
+  merging = false;
   render(true);
 }
 // Commit all: your agent stages everything, writes the message in the repository's style and commits, without pushing.
@@ -891,7 +1020,7 @@ function commitAllButton(n: number) {
 }
 // Push, Pull and Publish: the worker runs Git directly (no agent). The footer lists the run with its output, and the
 // notice gives the one-line outcome, green or red.
-async function runSync(action: "push" | "pull" | "publish" | "merge" | "rebase") {
+async function runSync(action: "push" | "pull" | "publish" | "merge" | "rebase" | "abort") {
   const t = data.target;
   if (!t || launching.has(action)) return;
   launching.add(action); render(true);
@@ -918,6 +1047,42 @@ async function markReady(pr: number) {
   launching.delete("ready");
   await done; void pollActivity();
   render(true);
+}
+// PR title edit, like the workspace rename: pencil on hover, Enter saves, Escape cancels. Built once so typing
+// survives refreshes.
+let editingTitle = false;
+const titleInput = el("input", { type: "text", maxlength: "256", "aria-label": "Pull request title" });
+const titleSave = el("button", { class: "save" }, "Save");
+function prTitleView(p: PullRequest) {
+  if (editingTitle) return el("div", { class: "rename-form pr-title-form" }, titleInput, titleSave);
+  const box = el("div", { class: "prcard-title t-line" }, el("span", {}, p.title.slice(0, 1000)));
+  if (p.state === "OPEN") {
+    const b = iconButton("pencil", "Edit the pull request title", () => { titleInput.value = p.title; editingTitle = true; render(true); titleInput.focus(); titleInput.select(); }, false, 12);
+    b.classList.add("rename-btn"); box.append(b);
+  }
+  return box;
+}
+async function saveTitle() {
+  const t = data.target, p = data.pr, title = titleInput.value.replace(/\s+/g, " ").trim();
+  if (!t || !p || !title || title === p.title) { editingTitle = false; render(true); return; }
+  titleSave.disabled = true;
+  try {
+    const r = await orca.plugin.request("editPr", { target: t, pr: p.number, title }, { timeoutMs: 90000 });
+    if (r.ok) { data = { ...data, pr: { ...p, title } }; editingTitle = false; } else showNotice("danger", r.summary);
+    void refresh(true, true);
+  } catch (e) { showNotice("danger", "Couldn't rename #" + p.number + ": " + reason(e)); }
+  titleSave.disabled = false; void pollActivity(); render(true);
+}
+titleSave.addEventListener("click", () => void saveTitle());
+titleInput.addEventListener("keydown", e => { if (e.key === "Enter") void saveTitle(); if (e.key === "Escape") { editingTitle = false; render(true); } });
+async function closePr(pr: number) {
+  const t = data.target;
+  if (!t || launching.has("close")) return;
+  launching.add("close"); render(true);
+  try { const r = await orca.plugin.request("closePr", { target: t, pr }, { timeoutMs: 90000 }); showNotice(r.ok ? "success" : "danger", r.summary); void refresh(true, true); }
+  catch (e) { showNotice("danger", "Couldn't close #" + pr + ": " + reason(e)); }
+  launching.delete("close");
+  void pollActivity(); render(true);
 }
 // Plugin request errors arrive as "Error: ..." text, sometimes nested; keep the readable message.
 const reason = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^(Error:\s*)+/, "").trim() || "unknown error";
@@ -1027,13 +1192,14 @@ prSubmit.addEventListener("click", async () => {
 document.addEventListener("click", e => {
   const inside = (sel: string) => e.target instanceof Element && e.target.closest(sel);
   let changed = false;
-  if ((menuOpen || mergeMenuOpen || syncMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; changed = true; }
+  if ((menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen || issuesMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; issuesMenuOpen = false; changed = true; }
   // The sync button opens the delete confirmation, so only clicks outside both dismiss it.
   if (confirmDelete && !inside(".delete-confirm") && !inside(".sync-split")) { confirmDelete = false; changed = true; }
+  if (confirmAbort && !inside(".abort-confirm") && !inside(".sync-split")) { confirmAbort = false; changed = true; }
   if (changed) render(true);
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || menuOpen || mergeMenuOpen || syncMenuOpen)) { confirmDelete = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; render(true); } });
-function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "clock" : "dot-circle"; }
+document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen || issuesMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; issuesMenuOpen = false; render(true); } });
+function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "loader" : "dot-circle"; }
 function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, onClick: () => void) {
   const b = el("button", { class: "wide " + cls }, iconName ? icon(iconName, 13) : null, label);
   b.addEventListener("click", onClick);
@@ -1042,12 +1208,14 @@ function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, o
 // Loading placeholders shaped like the PR card and checks list, so nothing jumps when GitHub answers: a greyed PR
 // icon, shimmering bars for the number, state, title, time and the action button.
 const bar = (w: string, h = 10, extra = "") => el("span", { class: "sk" + extra, style: "width:" + w + ";height:" + h + "px" });
-function prSkeleton() {
+// With an index entry, the number, state and title are real and only the rest shimmers.
+function prSkeleton(h?: PrHint) {
+  const st = h ? (h.isDraft ? "draft" : h.state.toLowerCase()) : "";
   return el("div", { class: "prcard", "aria-busy": "true", "aria-label": "Checking for a pull request" },
     el("div", { class: "prcard-main" },
-      el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon sk-icon"), bar("34px", 12), bar("44px", 20, " pill")),
-      el("div", { class: "prcard-title sk-lines" }, bar("92%", 11), bar("60%", 11)),
-      el("div", { class: "prcard-time" }, bar("120px", 9)),
+      h ? el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon pr-" + st), el("span", { class: "prcard-num" }, "#" + h.number), el("span", { class: "state " + st }, h.isDraft ? "Draft" : titleCase(h.state)))
+        : el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon sk-icon"), bar("34px", 12), bar("44px", 20, " pill")),
+      h ? el("div", { class: "prcard-title" }, h.title) : el("div", { class: "prcard-title sk-lines" }, bar("92%", 11), bar("60%", 11)),
       el("div", { class: "prcard-actions" }, el("span", { class: "sk wide-sk" }))));
 }
 function checksSkeleton(): Node[] {
@@ -1057,9 +1225,9 @@ function checksSkeleton(): Node[] {
 }
 function prCard(s: Snapshot) {
   const p: PullRequest | undefined = s.pr;
-  if (!p && !s.prError) return prSkeleton();
+  if (!p && !s.prError) return prSkeleton(prHint(s));
   if (!p) {
-    const box = el("div", { class: "prcard" }, emptyView(prEmpty(s)!));
+    const box = el("div", { class: "prcard" }, emptyView(prEmpty(s)!, "compact"));
     return box;
   }
   const openPr = () => void orca.shell?.openExternal(p.url);
@@ -1067,7 +1235,6 @@ function prCard(s: Snapshot) {
   num.addEventListener("click", openPr);
   num.addEventListener("keydown", e => { if (e.key === "Enter") openPr(); });
   const stateName = p.isDraft ? "draft" : p.state.toLowerCase();
-  const updated = p.updatedAt ? new Date(p.updatedAt) : null;
   const menu = el("div", { class: "menu-wrap" }, iconButton("more", "More actions", () => { menuOpen = !menuOpen; render(true); }));
   if (menuOpen) {
     const item = (label: string, fn: () => void) => { const b = el("button", {}, label); b.addEventListener("click", () => { menuOpen = false; fn(); render(true); }); return b; };
@@ -1078,15 +1245,10 @@ function prCard(s: Snapshot) {
   }
   const actions = el("div", { class: "prcard-actions" });
   if (p.state === "OPEN" && p.isDraft) actions.append(wide("light", launching.has("ready") ? "Marking ready…" : "Mark ready for review", launching.has("ready") ? "refresh" : "ready", () => void markReady(p.number)));
-  // Merge: a split button like the PR tab's, with the method remembered. Runs gh pr merge directly after a
+  // Merge: a split button like the PR tab's, with the method remembered. A click runs gh pr merge directly, with no
   // confirmation; never handed to an agent.
   else if (p.state === "OPEN") {
-    if (confirmMerge) actions.append(el("div", { class: "confirm" },
-      "Merge #" + p.number + " into its base " + MERGE_CONFIRM[mergeMethod] + "? " + (mergeCaution(p) ? mergeCaution(p)!.reason + ". " : "") + (gapCount(s) ? gapText(localGap(s.changes)) + " in this worktree won't be merged. " : "") + "This runs gh pr merge with your GitHub account. If new commits were pushed since this card loaded, GitHub refuses.",
-      el("div", { class: "row2" },
-        wide("ghost", "Cancel", null, () => { confirmMerge = false; render(true); }),
-        (() => { const b = wide("green", merging ? "Merging…" : MERGE_LABELS[mergeMethod], "merge", () => void mergePr(p)); b.disabled = merging; return b; })())));
-    else {
+    {
       const caret = el("button", { class: "caret", "aria-label": "Choose merge method", "aria-expanded": String(mergeMenuOpen) }, icon("chevron", 14));
       caret.addEventListener("click", () => { mergeMenuOpen = !mergeMenuOpen; render(true); });
       // Like the PR tab: when GitHub won't merge (conflicts, blocked, behind) the main button names why and is
@@ -1094,20 +1256,24 @@ function prCard(s: Snapshot) {
       // Conflicts already merged here but not pushed: GitHub won't know until the push.
       const block = conflictsResolvedLocally(s) ? { label: "Push to update", reason: "The conflicts are resolved in this worktree; push so GitHub can recheck the PR" } : mergeBlock(p);
       const caution = block ? null : mergeCaution(p);
-      const mainBtn = wide(caution ? "green caution" : "green", block ? block.label : caution ? caution.label : MERGE_LABELS[mergeMethod], "merge", () => { confirmMerge = true; mergeMenuOpen = false; render(true); });
-      if (block) { mainBtn.disabled = true; mainBtn.title = block.reason; }
+      // No confirmation: a click merges (or, from the menu, closes) straight away.
+      const closing = launching.has("close");
+      const mainBtn = wide(caution ? "green caution" : "green", merging ? "Merging…" : closing ? "Closing…" : block ? block.label : caution ? caution.label : MERGE_LABELS[mergeMethod], "merge", () => { mergeMenuOpen = false; void mergePr(p); });
+      if (merging || closing) mainBtn.disabled = true;
+      else if (block) { mainBtn.disabled = true; mainBtn.title = block.reason; }
       else if (caution) mainBtn.title = caution.reason;
       const split = el("div", { class: "split menu-wrap" + (caution ? " caution" : "") }, mainBtn, caret);
       if (mergeMenuOpen) {
+        // Like Orca's PR tab: each method with the merge icon, a divider, then Close PR in red.
         const list = el("div", { class: "menu", role: "menu" });
         for (const m of ["merge", "squash", "rebase"] as MergeMethod[]) {
-          const b = el("button", { role: "menuitemradio", "aria-checked": String(m === mergeMethod) }, el("span", { class: "tick" }, m === mergeMethod ? "✓" : ""), MERGE_LABELS[m]);
+          const b = el("button", { role: "menuitemradio", "aria-checked": String(m === mergeMethod), class: "m-item" }, icon("merge", 14), MERGE_LABELS[m]);
           b.addEventListener("click", () => { mergeMethod = m; mergeMenuOpen = false; void orca.storage.set("mergeMethod", m).catch(() => undefined); render(true); });
           list.append(b);
         }
-        const gh = el("button", {}, el("span", { class: "tick" }), "Open on GitHub");
-        gh.addEventListener("click", () => { mergeMenuOpen = false; openPr(); render(true); });
-        list.append(gh);
+        const close = el("button", { role: "menuitem", class: "m-item t-del" }, icon("pr-close", 14), "Close PR");
+        close.addEventListener("click", () => { mergeMenuOpen = false; void closePr(p.number); });
+        list.append(el("div", { class: "m-sep", role: "separator" }), close);
         split.append(list);
       }
       actions.append(split);
@@ -1119,22 +1285,31 @@ function prCard(s: Snapshot) {
       el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon pr-" + stateName), num, el("span", { class: "state " + stateName }, p.isDraft ? "Draft" : titleCase(p.state)),
         // Refresh lives in the menu (Open on GitHub, Link a different pull request, Refresh).
         el("div", { class: "spacer" }), menu),
-      el("div", { class: "prcard-title" }, p.title.slice(0, 1000)),
-      el("div", { class: "prcard-time" }, updated && !isNaN(updated.getTime()) ? "PR updated " + updated.toLocaleString() : "Fetched " + ago(p.at)),
+      prTitleView(p),
       ready, actions.childNodes.length ? actions : null));
   if (s.prError) card.append(callout(s.prError, "Pull request data is stale"));
   return card;
 }
 
 // Alert row with an agent button, like the PR tab's "Conflicts block this PR" / Resolve.
+// button "" leaves the row as a status line, for when the sync button already offers the same action.
 function alertRow(iconName: keyof typeof PATHS, tone: string, title: string, body: string, button: string, action: AgentRequest["action"], what: string, pr?: number) {
-  const b = el("button", { class: "agent-btn", title: "Opens your agent in a new terminal" }, icon("sparkles", 15), button);
-  b.disabled = launching.has(action);
-  b.addEventListener("click", () => void launch({ action, ...(pr ? { pr } : {}) }, what));
-  return el("div", { class: "alert", role: "status" }, icon(iconName, 16, tone), el("div", { class: "a-text" }, el("div", { class: "a-title" }, title), el("div", { class: "a-body" }, body)), b);
+  let b: HTMLButtonElement | null = null;
+  if (button) {
+    b = el("button", { class: "agent-btn", title: "Opens your agent in a new terminal" }, icon("sparkles", 15), button);
+    b.disabled = launching.has(action);
+    b.addEventListener("click", () => void launch({ action, ...(pr ? { pr } : {}) }, what));
+  }
+  return el("div", { class: "alert" + (action === "fix-checks" ? " compact" : ""), role: "status", title: body }, icon(iconName, 16, tone), el("div", { class: "a-text" }, el("div", { class: "a-title" }, title), el("div", { class: "a-body" }, body)), b);
 }
-function conflictBlock(n: ConflictNotice, pr?: number) {
-  const parts: Node[] = [alertRow("alert", "t-amber", n.title, n.body, "Resolve", n.action, n.action === "finish-conflicts" ? "resolve the conflicts and finish the " + (data.changes?.operation || "merge") : "resolve the conflicts with " + (n.base || "the base branch"), pr)];
+function conflictBlock(n: ConflictNotice, pr?: number, compact = false, button = true) {
+  const parts: Node[] = [alertRow("alert", "t-amber", n.title, n.body, button ? "Resolve" : "", n.action, n.action === "finish-conflicts" ? "resolve the conflicts and finish the " + (data.changes?.operation || "merge") : "resolve the conflicts with " + (n.base || "the base branch"), pr)];
+  if (compact) {
+    const row = parts[0] as HTMLElement;
+    row.classList.add("compact");
+    row.querySelector(".a-text")?.setAttribute("title", [n.title, n.body, ...(n.behind ? [n.behind + " commits behind"] : []), ...n.files, ...(button ? [] : ["Merge and resolve, above, has your agent fix them"])].join("\n"));
+    return parts;
+  }
   const facts = el("div", { class: "facts" });
   if (n.behind) facts.append(el("div", {}, n.behind + " commit" + (n.behind === 1 ? "" : "s") + " behind" + (n.baseTip ? " (base commit: " : ""), n.baseTip ? el("span", { class: "mono", title: n.baseTip }, n.baseTip.slice(0, 7)) : null, n.baseTip ? ")" : ""));
   if (n.files.length) {
@@ -1264,13 +1439,40 @@ function commitsSection(title: string, commits: Commit[], kind: "local" | "remot
   return wrap;
 }
 // Stock empty block for checks, measured from Orca's PR tab: an 80px section, muted text centred vertically.
-function checksEmpty(text: string, title = "", compact = false) { return el("div", { class: "checks-empty" + (compact ? " compact" : ""), role: "status", title }, text); }
+// Shaped like the other collapsible Remote sections (chevron, CHECKS, a muted status), but with nothing to expand.
+function checksEmpty(text: string, title = "", _compact = false): Node[] {
+  const open = Boolean(title) && (checksExpanded ?? false);
+  const line = el("div", { class: "ck-sum" + (open ? " open" : "") + (title ? "" : " ck-empty"), role: title ? "button" : "status", tabindex: title ? "0" : "-1", "aria-expanded": String(open) },
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), el("span", { class: "ck-status" }, text), actionsLink());
+  if (!title) return [line];
+  const toggle = () => { checksExpanded = !open; saveSections(); render(true); };
+  line.addEventListener("click", toggle);
+  line.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  return open ? [line, el("div", { class: "ck-explain" }, title)] : [line];
+}
+// Opens the repository's GitHub Actions tab, like the Comments and Remote commits header links.
+function actionsLink() {
+  const repo = data.changes?.repoUrl;
+  if (!repo) return null;
+  const b = iconButton("open", "Open GitHub Actions", () => void orca.shell?.openExternal(repo + "/actions"), false, 13);
+  b.classList.add("ck-link");
+  b.addEventListener("click", e => e.stopPropagation());
+  return b;
+}
 // The checks list, like the PR tab's: a summary line that folds the rows, failing first. Used for PR checks and, with
 // no PR, for the branch's own GitHub Actions runs.
+// Like Orca's PR tab: one icon and count per state, passing first, then failing, pending and unknown.
+function checkCounts(checks: Check[], fallback: string): Node[] {
+  const n: Record<Tone, number> = { success: 0, danger: 0, warning: 0, neutral: 0 };
+  for (const c of checks) n[checkTone(checkState(c))]++;
+  const groups = ([["success", "passing"], ["danger", "failing"], ["warning", "pending"], ["neutral", "unknown"]] as const).filter(([tone]) => n[tone]);
+  if (!groups.length) return [el("span", { class: "ck-status" }, fallback)];
+  return [el("span", { class: "ck-counts" }, ...groups.map(([tone, label]) => el("span", { class: "ck-count" }, icon(toneIcon(tone), 13, "t-" + tone), n[tone] + " " + label)))];
+}
 function checksList(t: Target, checks: Check[], note = ""): Node[] {
   const summary = checkSummary({ statusCheckRollup: checks } as PullRequest), checksOpen = checksExpanded ?? true;
   const line = el("div", { class: "ck-sum" + (checksOpen ? " open" : ""), role: "button", tabindex: "0", "aria-expanded": String(checksOpen) },
-    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), icon(toneIcon(summary.tone), 13, "st t-" + summary.tone), el("span", {}, summary.text), note ? el("span", { class: "ck-note" }, note) : null);
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), ...checkCounts(checks, summary.text), note ? el("span", { class: "ck-note" }, note) : null, actionsLink());
   const toggle = () => { checksExpanded = !checksOpen; saveSections(); render(true); };
   line.addEventListener("click", toggle);
   line.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
@@ -1288,6 +1490,47 @@ function checksList(t: Target, checks: Check[], note = ""): Node[] {
 }
 // Comments, like the PR tab's: a collapsible header with the count, All / Humans / Bots, then each comment or review
 // with a body, oldest first. Bodies are drawn from a small Markdown subset as DOM text, never as HTML.
+// The PR's description under Checks, collapsed by default; the header reads None when there isn't one. On an open
+// PR a hover pencil edits it in a textarea (built once so typing survives refreshes); Save runs gh pr edit --body.
+let editingDescription = false, descHeight = 0;
+// Starts at the height the rendered description had, then grows with the text (capped by CSS).
+function fitDesc() { descInput.style.height = "auto"; descInput.style.height = Math.max(descInput.scrollHeight + 2, descHeight - 20) + "px"; }
+const descInput = el("textarea", { maxlength: "20000", "aria-label": "Pull request description", placeholder: "Description" });
+const descSave = el("button", { class: "save" }, "Save");
+const descCancel = el("button", { class: "cancel" }, "Cancel");
+descCancel.addEventListener("click", () => { editingDescription = false; render(true); });
+descInput.addEventListener("keydown", e => { if (e.key === "Escape") { editingDescription = false; render(true); } if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void saveDescription(); });
+descSave.addEventListener("click", () => void saveDescription());
+descInput.addEventListener("input", fitDesc);
+async function saveDescription() {
+  const t = data.target, p = data.pr, body = descInput.value.trim();
+  if (!t || !p || body === (p.description || "").trim()) { editingDescription = false; render(true); return; }
+  descSave.disabled = true;
+  try {
+    const r = await orca.plugin.request("editPr", { target: t, pr: p.number, body }, { timeoutMs: 90000 });
+    if (r.ok) { data = { ...data, pr: { ...p, description: body } }; editingDescription = false; descriptionOpen = true; } else showNotice("danger", r.summary);
+    void refresh(true, true);
+  } catch (e) { showNotice("danger", "Couldn't update the description of #" + p.number + ": " + reason(e)); }
+  descSave.disabled = false; void pollActivity(); render(true);
+}
+function descriptionSection(p: PullRequest): Node[] {
+  const text = (p.description || "").trim();
+  const editable = p.state === "OPEN";
+  const open = editingDescription || (Boolean(text) && descriptionOpen);
+  const head = el("div", { class: "ck-sum desc-head" + (open ? " open" : "") + (text || editingDescription ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Description"), text || editingDescription ? null : el("span", { class: "ck-status" }, "None"));
+  if (editable && !editingDescription) {
+    const b = iconButton("pencil", text ? "Edit the description" : "Add a description", () => { descHeight = (document.querySelector(".desc-body") as HTMLElement | null)?.offsetHeight || 0; descInput.value = text; editingDescription = true; render(true); fitDesc(); descInput.focus(); }, false, 12);
+    b.classList.add("rename-btn"); b.addEventListener("click", e => e.stopPropagation()); head.append(b);
+  }
+  head.append((() => { const b = iconButton("open", "Open on GitHub", () => void orca.shell?.openExternal(p.url), false, 13); b.classList.add("ck-link"); b.addEventListener("click", e => e.stopPropagation()); return b; })());
+  if (editingDescription) return [head, el("div", { class: "desc-edit" }, descInput, el("div", { class: "desc-actions" }, descCancel, descSave))];
+  if (!text) return [head];
+  const toggle = () => { descriptionOpen = !descriptionOpen; saveSections(); render(true); };
+  head.addEventListener("click", toggle);
+  head.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  return open ? [head, el("div", { class: "desc-body md" }, ...markdown(text))] : [head];
+}
 function commentsSection(p: PullRequest): Node[] {
   const list = p.commentList;
   const n = list ? list.length : p.comments ?? 0;
@@ -1378,24 +1621,25 @@ function markdown(src: string): Node[] {
 function remoteView(s: Snapshot, t: Target): Node[] {
   const p = s.pr, c = s.changes, out: Node[] = [];
   const { remote } = conflictNotices(s);
-  if (remote) out.push(...conflictBlock(remote, p?.state === "OPEN" ? p.number : undefined));
+  // When Merge and resolve is the sync button's main action, the row only names the conflicts; no second Resolve.
+  if (remote) out.push(...conflictBlock(remote, p?.state === "OPEN" ? p.number : undefined, true, !resolveLeadsSync(s.changes)));
   else if (c?.conflictError) out.push(callout(c.conflictError, "Couldn't check for conflicts with " + (c.base || "the base branch")));
   if (!p && !s.prError) { out.push(...checksSkeleton()); return out; }
   if (!p) {
-    if (s.prError && !/no pull requests found/i.test(s.prError)) out.push(checksEmpty("Checks unavailable", s.prError));
-    else if (s.runsError) out.push(checksEmpty("Checks unavailable", s.runsError));
-    else if (c && !c.upstream) out.push(checksEmpty("No checks yet", "This branch isn't on GitHub, so no workflows have run"));
+    if (s.prError && !/no pull requests found/i.test(s.prError)) out.push(...checksEmpty("Unavailable", s.prError));
+    else if (s.runsError) out.push(...checksEmpty("Unavailable", s.runsError));
+    else if (c && !c.upstream) out.push(...checksEmpty("None yet", "This branch isn't on GitHub yet, so no GitHub Actions have run. Publish it to run the repository's workflows."));
     else if (s.runs?.length) out.push(...checksList(t, s.runs, (s.runsSha ? s.runsSha.slice(0, 7) : "") + (s.runsBranch ? " on " + s.runsBranch : "")));
-    else if (s.runs) out.push(checksEmpty("No checks configured", "No GitHub Actions runs for this branch", true));
-    else out.push(checksEmpty("Checking GitHub Actions…"));
+    else if (s.runs) out.push(...checksEmpty("None", "No GitHub Actions have run on this branch's latest pushed commit. Workflows show up here once the repository has one that runs on push, or once a pull request is open.", true));
+    else out.push(...checksEmpty("Checking…"));
     out.push(...remoteCommits(c));
     return out;
   }
   const failing = failingChecks(p);
   if (failing.length && p.state === "OPEN") out.push(alertRow("x-circle", "t-danger", failing.length + " check" + (failing.length === 1 ? "" : "s") + " failing", "Ask your agent to find the cause and fix it.", "Fix", "fix-checks", "fix the failing checks on #" + p.number, p.number));
   if (p.statusCheckRollup.length) out.push(...checksList(t, p.statusCheckRollup));
-  else out.push(checksEmpty("No checks configured", "", true));
-  out.push(...commentsSection(p));
+  else out.push(...checksEmpty("None", "This pull request has no checks. The repository has no GitHub Actions workflows or status checks that run on pull requests.", true));
+  out.push(...descriptionSection(p), ...commentsSection(p));
   out.push(...remoteCommits(c));
   return out;
 }
@@ -1410,10 +1654,18 @@ function remoteCommits(c: Snapshot["changes"]): Node[] {
 
 // Sync bar: Publish Branch, Push, Pull, merge or rebase onto the base, each handed to the agent. The main button is whichever fits
 // the branch's state; the menu lists all four and greys out the ones with nothing to do, with the reason as a tooltip.
-let syncMenuOpen = false;
+let syncMenuOpen = false, createMenuOpen = false;
 // "resolve" merges the base and has the agent resolve the conflicts (offered only when merging would conflict);
 // "finish" resolves the conflicts of a merge, rebase, cherry-pick or revert that already stopped on them.
-type SyncAction = { action: "publish" | "push" | "pull" | "merge-base" | "rebase-base" | "resolve" | "finish" | "delete"; danger?: boolean; label: string; icon: keyof typeof PATHS; what: string; idle?: string; hint?: string; warn?: boolean; cue?: string };
+// Merging the base would conflict (the notice Remote shows), only when it's about this branch's base and no
+// operation is already stopped.
+function predictedConflict(c: NonNullable<Snapshot["changes"]>) {
+  const n = conflictNotices(data);
+  return !n.local && n.remote && n.remote.base === (c.base || "origin/main") ? n.remote : null;
+}
+// Merge and resolve takes the sync button's main slot once the branch is published and has nothing to pull.
+function resolveLeadsSync(c: Snapshot["changes"]) { return Boolean(c && predictedConflict(c) && c.upstream && !c.upstreamBehind); }
+type SyncAction = { action: "publish" | "push" | "pull" | "merge-base" | "rebase-base" | "resolve" | "finish" | "abort" | "delete"; danger?: boolean; label: string; icon: keyof typeof PATHS; what: string; idle?: string; hint?: string; warn?: boolean; cue?: string };
 function syncBar(c: Snapshot["changes"]) {
   if (!c) return null;
   const base = c.base || "origin/main", published = Boolean(c.upstream);
@@ -1424,11 +1676,12 @@ function syncBar(c: Snapshot["changes"]) {
   const stopped = notices.local;
   const op = c.operation || "merge";
   // Stage 1: merging the base would conflict (the notice Remote shows), only when it's about this base.
-  const predicted = !stopped && notices.remote && notices.remote.base === base ? notices.remote : null;
+  const predicted = predictedConflict(c);
   const count = (n: number) => n + " file" + (n === 1 ? "" : "s");
   const wait = stopped ? "Finish or abort the " + op + " first" : "";
   const all: SyncAction[] = [];
-  if (stopped) all.push({ action: "finish", label: "Resolve conflicts (" + count(stopped.files.length) + ")", icon: "alert", warn: true, what: "resolve the conflicts and finish the " + op, hint: "Opens your agent to resolve them and run git " + op + " --continue" });
+  if (stopped) all.push({ action: "finish", label: "Resolve conflicts (" + count(stopped.files.length) + ")", icon: "alert", warn: true, what: "resolve the conflicts and finish the " + op, hint: "Opens your agent to resolve them and run git " + op + " --continue" },
+    { action: "abort", label: "Abort " + op, icon: "close", danger: true, what: "abort the " + op, hint: "Runs git " + op + " --abort: back to before the " + op + ", throwing away any conflicts already resolved" });
   all.push(
     { action: "publish", label: "Publish Branch", icon: "cloud-up", what: "publish " + c.branch, idle: wait || (published ? "Already published to " + c.upstream : "") },
     { action: "push", label: "Push", icon: "arrow-up", what: "push " + c.branch, idle: wait || (!published ? "Publish the branch first" : c.upstreamAhead ? "" : "Nothing to push") },
@@ -1453,6 +1706,7 @@ function syncBar(c: Snapshot["changes"]) {
   const run = (a: SyncAction) => {
     syncMenuOpen = false;
     if (a.action === "delete") { confirmDelete = true; render(true); return; }
+    if (a.action === "abort") { confirmAbort = true; render(true); return; }
     if (a.action === "finish") void launch({ action: "finish-conflicts" }, a.what);
     else if (a.action === "resolve") void launch({ action: "resolve-conflicts", ...pr }, a.what);
     else if (a.action === "push" || a.action === "pull" || a.action === "publish") void runSync(a.action);
@@ -1462,7 +1716,7 @@ function syncBar(c: Snapshot["changes"]) {
   // Conflict actions on the main button: amber text, no icon (the header already flags the conflicts). The menu keeps icons.
   const face = (a: SyncAction, size: number) => a.warn && size === 13 ? [el("span", { class: "cue" }, a.label)] : [icon(a.icon, size, a.warn ? "cue" : a.danger ? "t-del" : ""), a.danger ? el("span", { class: "t-del" }, a.label) : a.warn ? el("span", { class: "cue" }, a.label) : a.label, a.cue ? el("span", { class: "cue" }, " " + a.cue) : null];
   // While Push, Pull or Publish runs, the main button keeps that action's label with a spinning refresh icon, disabled.
-  const running = all.find(x => ((x.action === "push" || x.action === "pull" || x.action === "publish" || x.action === "delete") && launching.has(x.action)) || (x.action === "merge-base" && launching.has("merge")) || (x.action === "rebase-base" && launching.has("rebase")));
+  const running = all.find(x => ((x.action === "push" || x.action === "pull" || x.action === "publish" || x.action === "delete") && launching.has(x.action)) || (x.action === "merge-base" && launching.has("merge")) || (x.action === "rebase-base" && launching.has("rebase")) || (x.action === "abort" && launching.has("abort")));
   const mainBtn = running
     ? el("button", { class: "main", title: running.label + " in progress" }, icon("refresh", 13, "spin"), running.label)
     : diverged ? el("button", { class: "main", title: divergedHint }, icon("alert", 13, "cue"), "Diverged from remote")
@@ -1483,6 +1737,9 @@ function syncBar(c: Snapshot["changes"]) {
     split.append(list);
   }
   // No Cancel button: clicking anywhere outside the confirmation, or Escape, dismisses it.
+  if (confirmAbort && stopped) return el("div", { class: "sync-wrap" }, split, el("div", { class: "confirm abort-confirm" },
+    "Runs git " + op + " --abort, which puts " + (c.branch || "the branch") + " back where it was before the " + op + ". Conflicts already resolved, by you or an agent, are thrown away. Nothing is pushed.",
+    wide("danger", "Abort " + op, "close", () => { confirmAbort = false; void runSync("abort"); })));
   if (confirmDelete && merged) return el("div", { class: "sync-wrap" }, split, el("div", { class: "confirm delete-confirm" },
     "Checks that nothing is uncommitted and every commit is in #" + merged.number + ", then runs the repository's archive hooks and removes this workspace and its worktree with Orca. The local branch is deleted only if Orca can prove it's merged; the remote branch is kept.",
     wide("danger", "Delete Workspace", "trash", () => { confirmDelete = false; void deleteWorkspace(merged.number); })));
@@ -1508,11 +1765,11 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, editingDescription, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, issuesMenuOpen, linearWorkspace, learnedLinear, mergeMethod, mergeMenuOpen, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
-  branchName.textContent = c?.branch || (t ? "Loading…" : "No worktree");
+  branchName.textContent = c?.branch || eventBranch || (t ? "Loading…" : "No worktree");
   // Ahead/behind the branch base, like the stock header; the workspace name when there's no base.
   // Ahead/behind are against the branch base, labelled so it's clear they aren't the branch's own remote.
   // Two groups: what's left to push (against the branch's remote, or not on any remote yet), then against the base.
@@ -1525,19 +1782,12 @@ function render(force = false) {
     if (c.ahead !== undefined && c.behind !== undefined) {
       if (groups.length) groups.push(el("span", { class: "dot" }, "·"));
       groups.push(el("span", { class: "grp", title: plural(c.ahead) + " on this branch that " + c.base + " doesn't have; " + plural(c.behind) + " new on " + c.base + " since the branch split off" }, cnt("↑", c.ahead), cnt("↓", c.behind), el("span", { class: "vs" }, c.base.replace(/^origin\//, ""))));
-      // Conflict cue beside the base comparison. A stopped merge (or rebase, cherry-pick, revert) opens Local, where the
-      // conflicted files are; a predicted conflict opens Remote, where Resolve and the files are.
-      const notices = conflictNotices(s), stopped = notices.local, notice = notices.remote;
-      if (stopped) {
-        const n = stopped.files.length, op = c.operation || "merge";
-        const cue = el("button", { class: "conflict", title: "The " + op + " stopped on conflicts in " + stopped.files.slice(0, 5).join(", ") + (n > 5 ? ", …" : "") + ". Open Local to see them." }, icon("alert", 11), (op === "merge" ? "merging" : op === "rebase" ? "rebasing" : op) + " · " + n + " conflicted");
-        cue.addEventListener("click", () => { tab = "local"; void orca.storage.set("tab", "local").catch(() => undefined); render(true); });
-        groups.push(el("span", { class: "dot" }, "·"), cue);
-      }
-      else if (notice && notice.base === c.base) {
+      // Predicted base conflicts open Remote; stopped operations are shown in Local.
+      const notice = conflictNotices(s).remote;
+      if (notice && notice.base === c.base) {
         const files = notice.files.length ? notice.files.length + " file" + (notice.files.length === 1 ? "" : "s") + " (" + notice.files.slice(0, 5).join(", ") + (notice.files.length > 5 ? ", …" : "") + ")" : "some files";
         const cue = el("button", { class: "conflict", title: "Merging " + c.base + " will conflict in " + files + ". Open Remote to resolve." }, icon("alert", 11), "conflicts");
-        cue.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
+        cue.addEventListener("click", () => openRemote());
         groups.push(el("span", { class: "dot" }, "·"), cue);
       }
     }
@@ -1546,8 +1796,8 @@ function render(force = false) {
   }
   else { wsName.textContent = ""; wsName.title = ""; }
   wsLabel.textContent = t?.name || "Changes and PR";
-  if (t) void loadProjectIcon(t);
-  drawBadges(t && c ? c.branch : "", t ? s.pr : undefined);
+  if (t && !shell) void loadProjectIcon(t);
+  drawBadges(t ? c?.branch || eventBranch : "", t ? s.pr : undefined);
   renameBtn.disabled = !t;
   if (renameForm.hidden) { renameBtn.hidden = !t; autoBtn.hidden = !t; }
   const bar = t ? syncBar(c) : null;
@@ -1559,9 +1809,11 @@ function render(force = false) {
   plusTotal.textContent = plus ? "+" + plus.toLocaleString("en-US") : "";
   minusTotal.textContent = minus ? "−" + minus.toLocaleString("en-US") : "";
   const staged = files.filter(x => x.group === "Staged"), committedFiles = files.filter(x => x.group === "Committed");
-  const unstaged = files.filter(x => x.group === "Unstaged" || x.group === "Untracked");
+  // Files left conflicted by a stopped merge, rebase, cherry-pick or revert get their own section, ahead of the rest.
+  const conflicted = files.filter(x => x.status === "Conflict");
+  const unstaged = files.filter(x => (x.group === "Unstaged" || x.group === "Untracked") && x.status !== "Conflict");
   const arrange = viewMode === "list" ? buildList : buildTree;
-  const order = [...arrange(staged).order, ...arrange(unstaged).order, ...arrange(committedFiles).order];
+  const order = [...arrange(conflicted).order, ...arrange(staged).order, ...arrange(unstaged).order, ...arrange(committedFiles).order];
   const parts: Child[] = [];
   errorSlot.replaceChildren(...(error ? [callout(error, undefined, true)] : []));
   // Tabs show once a worktree is read; without one, the Local pane carries the workspace's empty view.
@@ -1570,11 +1822,9 @@ function render(force = false) {
   if (t) drawTabs(s, (c?.files || []).length);
   localPane.hidden = shown !== "local"; remotePane.hidden = shown !== "remote";
   filterRow.hidden = !t || !c;
-  const notices = conflictNotices(s);
-  localAlert.replaceChildren(...(t && notices.local ? conflictBlock(notices.local) : []));
   if (t && shown === "remote") remoteBody.replaceChildren(...remoteView(s, t));
   noticeSlot.replaceChildren(...(notice ? [noticeView("padding: 8px 10px 0 14px")] : []));
-  drawPrChip(t ? s.pr : undefined);
+  drawPrChip(t ? s.pr || prHint(s) : undefined);
   if (!t) parts.push(emptyView(grace ? workspaceEmpty(undefined) : workspaceEmpty(s.problem, s.error)));
   else {
     if (s.gitError && c) parts.push(callout(s.gitError, "Changes are stale"));
@@ -1586,7 +1836,11 @@ function render(force = false) {
       // Once the PR is merged, the branch's committed work is already in the base: grey it out and say so. Commits made
       // after the merged head stay normal; if there are any, the files can't be split by commit, so they stay normal too.
       const m = mergedState(s);
-      parts.push(fileSection(t, "Staged changes", staged, commitBtn), fileSection(t, "Uncommitted", unstaged, staged.length ? null : commitBtn), fileSection(t, "Committed on branch", committedFiles, null, m && m.from === 0 ? { label: "Merged into " + m.base, hint: "These changes were merged into " + m.base + " in #" + m.number + "; they're still in this worktree until you delete it" } : undefined));
+      // The sync button's Resolve conflicts finishes the operation, so this section only names it; no second button.
+      const op = c.operation || "merge";
+      const conflicts = fileSection(t, "Conflicts", conflicted);
+      if (conflicts) conflicts.firstElementChild?.setAttribute("title", op.charAt(0).toUpperCase() + op.slice(1) + " stopped on conflicts. Resolve conflicts, above, has your agent fix them and finish the " + op + ".");
+      parts.push(conflicts, fileSection(t, "Staged changes", staged, commitBtn), fileSection(t, "Uncommitted", unstaged, staged.length ? null : commitBtn), fileSection(t, "Committed on branch", committedFiles, null, m && m.from === 0 ? { label: "Merged into " + m.base, hint: "These changes were merged into " + m.base + " in #" + m.number + "; they're still in this worktree until you delete it" } : undefined));
       if (filter !== "uncommitted") parts.push(commitsSection("Commits", c.commits || [], "local", c.repoUrl, m ? (m.from === 0 ? "All of this branch's commits were merged in #" + m.number : m.from + " commit" + (m.from === 1 ? "" : "s") + " made after #" + m.number + " merged aren't in " + m.base) : "This branch's commits since it left " + (c.base || "its base") + ", newest first", undefined, m ? m.from : -1));
       if (files.length === 0) parts.push(emptyView(changesEmpty(filter, c.base, c.branch, m && m.from === 0 ? m : undefined), m && m.from === 0 ? "merged-empty" : ""));
       if (c.partial) parts.push(callout("Showing the first 200 file entries."));
@@ -1817,6 +2071,7 @@ async function pollActivity() {
     const ws = data.target?.id;
     const r = await orca.plugin.request("activity", { ...(ws ? { workspaceId: ws } : {}), ...(sel ? { read: sel } : {}) });
     footerWorkspace = r.workspaceId; sessions = r.sessions;
+    if (r.workspaceId) remember(sessionCache, r.workspaceId, r.sessions);
     if (footerOpen) footerLines = r.lines;
   } catch { /* keep the last state; the next poll retries */ }
   activityBusy = false;
@@ -1833,14 +2088,31 @@ setInterval(() => void pollActivity(), 5000);
 void pollActivity();
 orca.on("workspace.changed", ({ context }) => {
   if (context?.workspaceId === data.target?.id) return;
-  sessions = []; footerLines = undefined; footerSelected = ""; drawFooter(true); void pollActivity();
-  generation++; patchGeneration++; lastPr = 0; settledAt = Date.now();
-  data = { target: null }; selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear();
-  render(true);
-  void tick();
+  const id = context?.workspaceId || "", cached = id ? snapCache.get(id) : undefined;
+  eventBranch = context?.branch || "";
+  generation++; patchGeneration++; settledAt = Date.now();
+  selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear(); editingTitle = false; editingDescription = false;
+  footerLines = undefined; footerSelected = "";
+  sessions = sessionCache.get(id) || []; footerWorkspace = id || null;
+  if (cached) {
+    // Seen before: draw its last snapshot now; the refreshes below replace it.
+    endShell();
+    data = cached;
+  } else if (id && context) {
+    shell = { branch: context.branch };
+    document.body.classList.add("holding");
+    data = { target: { id, name: context.displayName, path: "", projectId: "", hostId: "" } };
+  } else { endShell(); data = { target: null }; }
+  render(true); drawFooter(true);
+  void pollActivity();
+  // Git and GitHub together, so Remote is ready by the time its tab is opened.
+  void refresh(false);
+  lastPr = Date.now(); void refresh(true);
 });
 render(true);
 void refresh(false);
 lastPr = Date.now();
 void refresh(true);
+void loadPrHints();
+setInterval(() => void loadPrHints(), 60000);
 setInterval(() => void tick(), 3000);
