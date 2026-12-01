@@ -983,11 +983,10 @@ function callout(text: string, title?: string, danger = false) {
 // Successes clear after 12 seconds; failures stay until the next action or a dismiss click.
 // noticeFor: the workspace the notice is about; switching to another workspace clears it.
 let notice = "", noticeTone: "success" | "danger" = "success", noticeTerminal = "", noticeFor = "", noticeTimer: ReturnType<typeof setTimeout> | undefined;
-let menuOpen = false, confirmDelete = false, confirmAbort = false, mergeMenuOpen = false, confirmMerge = false, confirmClose = false, merging = false;
+let menuOpen = false, confirmDelete = false, confirmAbort = false, mergeMenuOpen = false, merging = false;
 let mergeMethod: MergeMethod = "merge";
 void orca.storage.get("mergeMethod").then(v => { if (v === "merge" || v === "squash" || v === "rebase") { mergeMethod = v; render(true); } }).catch(() => undefined);
 const MERGE_LABELS: Record<MergeMethod, string> = { merge: "Create merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
-const MERGE_CONFIRM: Record<MergeMethod, string> = { merge: "with a merge commit", squash: "as one squashed commit", rebase: "by rebasing its commits" };
 async function mergePr(p: PullRequest) {
   const t = data.target;
   if (!t) return;
@@ -997,7 +996,7 @@ async function mergePr(p: PullRequest) {
     showNotice("success", "Merged #" + p.number + " (" + MERGE_LABELS[mergeMethod].toLowerCase() + ").");
     void refresh(true, true);
   } catch (e) { showNotice("danger", "Couldn't merge #" + p.number + ": " + reason(e)); }
-  merging = false; confirmMerge = false;
+  merging = false;
   render(true);
 }
 // Commit all: your agent stages everything, writes the message in the repository's style and commits, without pushing.
@@ -1082,7 +1081,7 @@ async function closePr(pr: number) {
   launching.add("close"); render(true);
   try { const r = await orca.plugin.request("closePr", { target: t, pr }, { timeoutMs: 90000 }); showNotice(r.ok ? "success" : "danger", r.summary); void refresh(true, true); }
   catch (e) { showNotice("danger", "Couldn't close #" + pr + ": " + reason(e)); }
-  launching.delete("close"); confirmClose = false;
+  launching.delete("close");
   void pollActivity(); render(true);
 }
 // Plugin request errors arrive as "Error: ..." text, sometimes nested; keep the readable message.
@@ -1246,20 +1245,10 @@ function prCard(s: Snapshot) {
   }
   const actions = el("div", { class: "prcard-actions" });
   if (p.state === "OPEN" && p.isDraft) actions.append(wide("light", launching.has("ready") ? "Marking ready…" : "Mark ready for review", launching.has("ready") ? "refresh" : "ready", () => void markReady(p.number)));
-  // Merge: a split button like the PR tab's, with the method remembered. Runs gh pr merge directly after a
+  // Merge: a split button like the PR tab's, with the method remembered. A click runs gh pr merge directly, with no
   // confirmation; never handed to an agent.
   else if (p.state === "OPEN") {
-    if (confirmClose) actions.append(el("div", { class: "confirm" },
-      "Close #" + p.number + " without merging? The branch and its commits stay; you can reopen it on GitHub.",
-      el("div", { class: "row2" },
-        wide("ghost", "Cancel", null, () => { confirmClose = false; render(true); }),
-        (() => { const b = wide("danger", launching.has("close") ? "Closing…" : "Close PR", "pr-close", () => void closePr(p.number)); b.disabled = launching.has("close"); return b; })())));
-    else if (confirmMerge) actions.append(el("div", { class: "confirm" },
-      "Merge #" + p.number + " into its base " + MERGE_CONFIRM[mergeMethod] + "? " + (mergeCaution(p) ? mergeCaution(p)!.reason + ". " : "") + (gapCount(s) ? gapText(localGap(s.changes)) + " in this worktree won't be merged. " : "") + "This runs gh pr merge with your GitHub account. If new commits were pushed since this card loaded, GitHub refuses.",
-      el("div", { class: "row2" },
-        wide("ghost", "Cancel", null, () => { confirmMerge = false; render(true); }),
-        (() => { const b = wide("green", merging ? "Merging…" : MERGE_LABELS[mergeMethod], "merge", () => void mergePr(p)); b.disabled = merging; return b; })())));
-    else {
+    {
       const caret = el("button", { class: "caret", "aria-label": "Choose merge method", "aria-expanded": String(mergeMenuOpen) }, icon("chevron", 14));
       caret.addEventListener("click", () => { mergeMenuOpen = !mergeMenuOpen; render(true); });
       // Like the PR tab: when GitHub won't merge (conflicts, blocked, behind) the main button names why and is
@@ -1267,8 +1256,11 @@ function prCard(s: Snapshot) {
       // Conflicts already merged here but not pushed: GitHub won't know until the push.
       const block = conflictsResolvedLocally(s) ? { label: "Push to update", reason: "The conflicts are resolved in this worktree; push so GitHub can recheck the PR" } : mergeBlock(p);
       const caution = block ? null : mergeCaution(p);
-      const mainBtn = wide(caution ? "green caution" : "green", block ? block.label : caution ? caution.label : MERGE_LABELS[mergeMethod], "merge", () => { confirmMerge = true; mergeMenuOpen = false; render(true); });
-      if (block) { mainBtn.disabled = true; mainBtn.title = block.reason; }
+      // No confirmation: a click merges (or, from the menu, closes) straight away.
+      const closing = launching.has("close");
+      const mainBtn = wide(caution ? "green caution" : "green", merging ? "Merging…" : closing ? "Closing…" : block ? block.label : caution ? caution.label : MERGE_LABELS[mergeMethod], "merge", () => { mergeMenuOpen = false; void mergePr(p); });
+      if (merging || closing) mainBtn.disabled = true;
+      else if (block) { mainBtn.disabled = true; mainBtn.title = block.reason; }
       else if (caution) mainBtn.title = caution.reason;
       const split = el("div", { class: "split menu-wrap" + (caution ? " caution" : "") }, mainBtn, caret);
       if (mergeMenuOpen) {
@@ -1280,7 +1272,7 @@ function prCard(s: Snapshot) {
           list.append(b);
         }
         const close = el("button", { role: "menuitem", class: "m-item t-del" }, icon("pr-close", 14), "Close PR");
-        close.addEventListener("click", () => { mergeMenuOpen = false; confirmClose = true; render(true); });
+        close.addEventListener("click", () => { mergeMenuOpen = false; void closePr(p.number); });
         list.append(el("div", { class: "m-sep", role: "separator" }), close);
         split.append(list);
       }
@@ -1773,7 +1765,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, editingDescription, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, issuesMenuOpen, linearWorkspace, learnedLinear, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, editingDescription, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, issuesMenuOpen, linearWorkspace, learnedLinear, mergeMethod, mergeMenuOpen, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
