@@ -690,10 +690,8 @@ const projIconSlot = el("span", { style: "display:inline-flex" }, icon("folder",
 // Regenerate the name like the workspace-title-shortcut plugin.
 const autoBtn = iconButton("wand", "Regenerate the name from the pull request title, a linked issue, the branch or the latest commit", () => void autoName(), false, 12);
 autoBtn.classList.add("auto-btn");
-// Refresh shows on hover beside the rename and reset icons; issue badges sit at the line's right end.
-const refreshBtn = iconButton("refresh", "Refresh", () => { error = ""; void refresh(false); void refresh(true, true); }, false, 12);
-refreshBtn.classList.add("auto-btn");
-const titleLine = el("div", { class: "t-line" }, projIconSlot, wsLabel, renameBtn, autoBtn, refreshBtn, renameForm);
+// Rename and regenerate show on hover; issue badges sit at the line's right end.
+const titleLine = el("div", { class: "t-line" }, projIconSlot, wsLabel, renameBtn, autoBtn, renameForm);
 async function autoName() {
   const t = data.target;
   if (!t) return;
@@ -752,10 +750,10 @@ function githubMark(size: number) {
 function startRename() {
   if (!data.target) return;
   renameInput.value = data.target.name;
-  wsLabel.hidden = true; renameBtn.hidden = true; autoBtn.hidden = true; refreshBtn.hidden = true; renameForm.hidden = false;
+  wsLabel.hidden = true; renameBtn.hidden = true; autoBtn.hidden = true; renameForm.hidden = false;
   renameInput.focus(); renameInput.select();
 }
-function endRename() { wsLabel.hidden = false; renameBtn.hidden = false; autoBtn.hidden = false; refreshBtn.hidden = false; renameForm.hidden = true; }
+function endRename() { wsLabel.hidden = false; renameBtn.hidden = false; autoBtn.hidden = false; renameForm.hidden = true; }
 async function saveRename() {
   const t = data.target, name = renameInput.value.trim();
   if (!t || !name || name === t.name) { endRename(); return; }
@@ -779,7 +777,14 @@ const remotePane = el("div", { role: "tabpanel" }, prSlot, configBox, remoteBody
 const noticeSlot = el("div");
 // Compact PR status on the branch line, right-aligned: the icon (coloured by state) and number. Opens Remote, where the full card is.
 const prChip = el("button", { class: "pr-chip", hidden: "" });
-prChip.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
+prChip.addEventListener("click", () => openRemote());
+// Switching to Remote fetches the PR right away when it's more than 10 seconds old, so checks and comments are
+// current when you look; otherwise it refreshes every minute and after the panel's own actions.
+function openRemote() {
+  if (tab !== "remote") { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); }
+  if (data.target && Date.now() - (data.pr?.at || lastPr) > 10000) { lastPr = Date.now(); void refresh(true, true); }
+  render(true);
+}
 function drawPrChip(p: PullRequest | PrHint | undefined) {
   prChip.hidden = !p;
   if (!p) { prChip.replaceChildren(); return; }
@@ -831,7 +836,7 @@ function drawTabs(s: Snapshot, fileCount: number) {
     const b = el("button", { class: "tab" + (tab === id ? " on" : ""), role: "tab", "aria-selected": String(tab === id), title: flag === "danger" ? (id === "local" ? "Conflicted files in this worktree" : "Failing checks or conflicts") : flag === "warning" ? "Checks still running" : "" },
       label, n ? el("span", { class: "n" }, n) : null, flag ? el("span", { class: "flag " + flag }) : null);
     if (id === "local" && !flags.local && gapCount(s)) b.title = gapText(localGap(s.changes)) + " not on GitHub yet";
-    b.addEventListener("click", () => { if (tab === id) return; tab = id; void orca.storage.set("tab", id).catch(() => undefined); render(true); });
+    b.addEventListener("click", () => { if (tab === id) return; if (id === "remote") { openRemote(); return; } tab = id; void orca.storage.set("tab", id).catch(() => undefined); render(true); });
     return b;
   }));
 }
@@ -1779,7 +1784,7 @@ function render(force = false) {
       if (notice && notice.base === c.base) {
         const files = notice.files.length ? notice.files.length + " file" + (notice.files.length === 1 ? "" : "s") + " (" + notice.files.slice(0, 5).join(", ") + (notice.files.length > 5 ? ", …" : "") + ")" : "some files";
         const cue = el("button", { class: "conflict", title: "Merging " + c.base + " will conflict in " + files + ". Open Remote to resolve." }, icon("alert", 11), "conflicts");
-        cue.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
+        cue.addEventListener("click", () => openRemote());
         groups.push(el("span", { class: "dot" }, "·"), cue);
       }
     }
