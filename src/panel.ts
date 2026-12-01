@@ -105,6 +105,15 @@ svg { flex: none; display: block; }
 .empty .e-actions .e-action { margin-top: 0; }
 .empty .e-link { font-size: 12.5px; color: var(--orca-muted-foreground); text-decoration: underline; text-underline-offset: 2px; }
 .empty .e-link:hover { color: var(--orca-foreground); }
+.empty.compact { flex-direction: row; align-items: center; gap: 8px; min-height: 42px; padding: 9px 10px 9px 14px; }
+.empty.compact .e-title { flex: 1; min-width: 0; gap: 7px; font-size: 12px; line-height: 18px; }
+.empty.compact .e-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.empty.compact .e-title svg { width: 14px; height: 14px; color: var(--orca-muted-foreground); }
+.empty.compact .e-body, .empty.compact .e-detail { display: none; }
+.empty.compact .e-actions { flex: none; gap: 8px; margin: 0; }
+.empty.compact .e-action { height: 24px; margin: 0; padding: 0 7px; border-radius: 5px; background: var(--orca-accent); color: var(--orca-foreground); font-size: 12px; }
+.empty.compact .e-auto, .empty.compact .e-link { font-size: 12px; }
+
 .preview { margin: 8px 10px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 6px); overflow: hidden; }
 .preview-head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-bottom: 1px solid var(--orca-border); background: var(--orca-card); }
 .preview-head .label { flex: 1; min-width: 0; }
@@ -250,6 +259,12 @@ svg { flex: none; display: block; }
 .alert .a-text { flex: 1; min-width: 0; }
 .alert .a-title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--orca-foreground); }
 .alert .a-body { font-size: 12px; line-height: 17px; color: var(--orca-muted-foreground); }
+.alert.compact { gap: 7px; padding: 9px 10px 9px 14px; }
+.alert.compact > svg { align-self: center; margin: 0; color: var(--orca-muted-foreground); }
+.alert.compact .a-title { font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alert.compact .a-body { display: none; }
+.alert.compact .agent-btn { height: 24px; gap: 4px; padding: 0 7px; border-radius: 5px; background: var(--orca-accent); color: var(--orca-foreground); font-size: 12px; }
+.alert.compact .agent-btn svg { width: 13px; height: 13px; }
 .t-amber { color: #fe9a00; }
 .agent-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 7px; background: color-mix(in srgb, var(--orca-foreground) 90%, var(--orca-background)); color: var(--orca-background); font-size: 13.5px; font-weight: 500; }
 .agent-btn:hover { opacity: 0.9; }
@@ -380,7 +395,7 @@ img.cm-av { object-fit: cover; background: none; }
 .empty .e-link:disabled { opacity: 0.4; cursor: default; text-decoration-color: currentColor; }
 /* No checks: Orca's PR tab block, an 80px section with muted text centred in it, aligned just inside the PR icon. */
 .checks-empty.compact { height: 36px; }
-.checks-empty { display: flex; align-items: center; height: 80px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--orca-border); font-size: 12px; color: var(--orca-muted-foreground); }
+.checks-empty { display: flex; align-items: center; height: 36px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--orca-border); font-size: 12px; color: var(--orca-muted-foreground); }
 .ck-sum .ck-note { margin-left: auto; padding-left: 8px; font-family: var(--orca-font-mono, ui-monospace, monospace); font-size: 10.5px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Commits list rows: graph, message, then push/pull mark, age and short SHA on the right. */
 .c-row { display: flex; align-items: center; height: 24px; padding: 0 12px 0 7px; font-size: 12.5px; user-select: none; }
@@ -826,8 +841,9 @@ function previewCard(t: Target, f: FileChange, order: FileChange[]) {
 }
 function emptyView(e: Empty, cls = "") {
   const box = el("div", { class: "empty" + (cls ? " " + cls : ""), role: "status" },
-    el("div", { class: "e-title" }, e.icon ? icon(e.icon, 16, "prcard-icon") : null, e.title), el("div", { class: "e-body" }, e.body),
+    el("div", { class: "e-title" }, e.icon ? icon(e.icon, 16, "prcard-icon") : null, el("span", {}, e.title)), el("div", { class: "e-body" }, e.body),
     e.detail ? el("div", { class: "e-detail" }, e.detail.slice(0, 600)) : null);
+  if (cls === "compact") box.setAttribute("title", [e.title, e.body, e.detail].filter(Boolean).join("\n"));
   const doAction = (does: Empty["action"] extends infer A ? A extends { does: infer D } ? D : never : never) => {
     if (does === "link-pr") { configBox.hidden = false; urlInput.focus(); }
     else if (does === "publish") void launch({ action: "publish" }, "publish the branch");
@@ -1059,7 +1075,7 @@ function prCard(s: Snapshot) {
   const p: PullRequest | undefined = s.pr;
   if (!p && !s.prError) return prSkeleton();
   if (!p) {
-    const box = el("div", { class: "prcard" }, emptyView(prEmpty(s)!));
+    const box = el("div", { class: "prcard" }, emptyView(prEmpty(s)!, "compact"));
     return box;
   }
   const openPr = () => void orca.shell?.openExternal(p.url);
@@ -1131,10 +1147,16 @@ function alertRow(iconName: keyof typeof PATHS, tone: string, title: string, bod
   const b = el("button", { class: "agent-btn", title: "Opens your agent in a new terminal" }, icon("sparkles", 15), button);
   b.disabled = launching.has(action);
   b.addEventListener("click", () => void launch({ action, ...(pr ? { pr } : {}) }, what));
-  return el("div", { class: "alert", role: "status" }, icon(iconName, 16, tone), el("div", { class: "a-text" }, el("div", { class: "a-title" }, title), el("div", { class: "a-body" }, body)), b);
+  return el("div", { class: "alert" + (action === "fix-checks" ? " compact" : ""), role: "status", title: body }, icon(iconName, 16, tone), el("div", { class: "a-text" }, el("div", { class: "a-title" }, title), el("div", { class: "a-body" }, body)), b);
 }
-function conflictBlock(n: ConflictNotice, pr?: number) {
+function conflictBlock(n: ConflictNotice, pr?: number, compact = false) {
   const parts: Node[] = [alertRow("alert", "t-amber", n.title, n.body, "Resolve", n.action, n.action === "finish-conflicts" ? "resolve the conflicts and finish the " + (data.changes?.operation || "merge") : "resolve the conflicts with " + (n.base || "the base branch"), pr)];
+  if (compact) {
+    const row = parts[0] as HTMLElement;
+    row.classList.add("compact");
+    row.querySelector(".a-text")?.setAttribute("title", [n.title, n.body, ...(n.behind ? [n.behind + " commits behind"] : []), ...n.files].join("\n"));
+    return parts;
+  }
   const facts = el("div", { class: "facts" });
   if (n.behind) facts.append(el("div", {}, n.behind + " commit" + (n.behind === 1 ? "" : "s") + " behind" + (n.baseTip ? " (base commit: " : ""), n.baseTip ? el("span", { class: "mono", title: n.baseTip }, n.baseTip.slice(0, 7)) : null, n.baseTip ? ")" : ""));
   if (n.files.length) {
@@ -1378,7 +1400,7 @@ function markdown(src: string): Node[] {
 function remoteView(s: Snapshot, t: Target): Node[] {
   const p = s.pr, c = s.changes, out: Node[] = [];
   const { remote } = conflictNotices(s);
-  if (remote) out.push(...conflictBlock(remote, p?.state === "OPEN" ? p.number : undefined));
+  if (remote) out.push(...conflictBlock(remote, p?.state === "OPEN" ? p.number : undefined, true));
   else if (c?.conflictError) out.push(callout(c.conflictError, "Couldn't check for conflicts with " + (c.base || "the base branch")));
   if (!p && !s.prError) { out.push(...checksSkeleton()); return out; }
   if (!p) {
@@ -1525,16 +1547,9 @@ function render(force = false) {
     if (c.ahead !== undefined && c.behind !== undefined) {
       if (groups.length) groups.push(el("span", { class: "dot" }, "·"));
       groups.push(el("span", { class: "grp", title: plural(c.ahead) + " on this branch that " + c.base + " doesn't have; " + plural(c.behind) + " new on " + c.base + " since the branch split off" }, cnt("↑", c.ahead), cnt("↓", c.behind), el("span", { class: "vs" }, c.base.replace(/^origin\//, ""))));
-      // Conflict cue beside the base comparison. A stopped merge (or rebase, cherry-pick, revert) opens Local, where the
-      // conflicted files are; a predicted conflict opens Remote, where Resolve and the files are.
-      const notices = conflictNotices(s), stopped = notices.local, notice = notices.remote;
-      if (stopped) {
-        const n = stopped.files.length, op = c.operation || "merge";
-        const cue = el("button", { class: "conflict", title: "The " + op + " stopped on conflicts in " + stopped.files.slice(0, 5).join(", ") + (n > 5 ? ", …" : "") + ". Open Local to see them." }, icon("alert", 11), (op === "merge" ? "merging" : op === "rebase" ? "rebasing" : op) + " · " + n + " conflicted");
-        cue.addEventListener("click", () => { tab = "local"; void orca.storage.set("tab", "local").catch(() => undefined); render(true); });
-        groups.push(el("span", { class: "dot" }, "·"), cue);
-      }
-      else if (notice && notice.base === c.base) {
+      // Predicted base conflicts open Remote; stopped operations are shown in Local.
+      const notice = conflictNotices(s).remote;
+      if (notice && notice.base === c.base) {
         const files = notice.files.length ? notice.files.length + " file" + (notice.files.length === 1 ? "" : "s") + " (" + notice.files.slice(0, 5).join(", ") + (notice.files.length > 5 ? ", …" : "") + ")" : "some files";
         const cue = el("button", { class: "conflict", title: "Merging " + c.base + " will conflict in " + files + ". Open Remote to resolve." }, icon("alert", 11), "conflicts");
         cue.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
@@ -1571,7 +1586,7 @@ function render(force = false) {
   localPane.hidden = shown !== "local"; remotePane.hidden = shown !== "remote";
   filterRow.hidden = !t || !c;
   const notices = conflictNotices(s);
-  localAlert.replaceChildren(...(t && notices.local ? conflictBlock(notices.local) : []));
+  localAlert.replaceChildren(...(t && notices.local ? conflictBlock(notices.local, undefined, true) : []));
   if (t && shown === "remote") remoteBody.replaceChildren(...remoteView(s, t));
   noticeSlot.replaceChildren(...(notice ? [noticeView("padding: 8px 10px 0 14px")] : []));
   drawPrChip(t ? s.pr : undefined);
