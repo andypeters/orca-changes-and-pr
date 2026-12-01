@@ -93,6 +93,9 @@ test("direct sync runs plain git, never forced, and refuses main, detached HEAD 
   assert.ok("refuse" in syncPlan("push", "", "origin/topic"));
   assert.ok("refuse" in syncPlan("push", "topic", ""));
   assert.ok("refuse" in syncPlan("publish", "topic", "origin/topic"));
+  assert.deepEqual(syncPlan("abort", "topic", "origin/topic", null, "", "merge"), { label: "Abort the merge", args: ["merge", "--abort"] });
+  assert.deepEqual(syncPlan("abort", "", "", null, "", "rebase"), { label: "Abort the rebase", args: ["rebase", "--abort"] });
+  assert.ok("refuse" in syncPlan("abort", "topic", "origin/topic"));
   for (const a of ["push", "pull", "publish"] as const) { const p = syncPlan(a, "topic", a === "publish" ? "" : "origin/topic"); assert.ok("args" in p && !p.args.some(x => /force|^-f$/.test(x))); }
 });
 test("sync outcomes read from git's own output", () => {

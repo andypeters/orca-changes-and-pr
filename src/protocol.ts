@@ -44,7 +44,7 @@ export type AgentRequest = { target: Target; action: AgentAction; label?: string
 // a final state of done or failed, and their output kept with them.
 export type SessionState = "working" | "blocked" | "waiting" | "done" | "idle" | "closed" | "failed";
 export type Session = { terminalId: string; agent: string; label: string; startedAt: number; state: SessionState; stateStartedAt?: number; model?: string };
-export type SyncKind = "push" | "pull" | "publish" | "merge" | "rebase";
+export type SyncKind = "push" | "pull" | "publish" | "merge" | "rebase" | "abort";
 declare module "orca" {
   interface PluginRequests {
     "snapshot": { input: { pr: boolean; force?: boolean }; output: Snapshot };

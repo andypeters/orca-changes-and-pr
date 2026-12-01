@@ -868,7 +868,7 @@ function callout(text: string, title?: string, danger = false) {
 // Successes clear after 12 seconds; failures stay until the next action or a dismiss click.
 // noticeFor: the workspace the notice is about; switching to another workspace clears it.
 let notice = "", noticeTone: "success" | "danger" = "success", noticeTerminal = "", noticeFor = "", noticeTimer: ReturnType<typeof setTimeout> | undefined;
-let menuOpen = false, confirmDelete = false, mergeMenuOpen = false, confirmMerge = false, merging = false;
+let menuOpen = false, confirmDelete = false, confirmAbort = false, mergeMenuOpen = false, confirmMerge = false, merging = false;
 let mergeMethod: MergeMethod = "merge";
 void orca.storage.get("mergeMethod").then(v => { if (v === "merge" || v === "squash" || v === "rebase") { mergeMethod = v; render(true); } }).catch(() => undefined);
 const MERGE_LABELS: Record<MergeMethod, string> = { merge: "Create merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
@@ -906,7 +906,7 @@ function commitAllButton(n: number) {
 }
 // Push, Pull and Publish: the worker runs Git directly (no agent). The footer lists the run with its output, and the
 // notice gives the one-line outcome, green or red.
-async function runSync(action: "push" | "pull" | "publish" | "merge" | "rebase") {
+async function runSync(action: "push" | "pull" | "publish" | "merge" | "rebase" | "abort") {
   const t = data.target;
   if (!t || launching.has(action)) return;
   launching.add(action); render(true);
@@ -1045,9 +1045,10 @@ document.addEventListener("click", e => {
   if ((menuOpen || mergeMenuOpen || syncMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; changed = true; }
   // The sync button opens the delete confirmation, so only clicks outside both dismiss it.
   if (confirmDelete && !inside(".delete-confirm") && !inside(".sync-split")) { confirmDelete = false; changed = true; }
+  if (confirmAbort && !inside(".abort-confirm") && !inside(".sync-split")) { confirmAbort = false; changed = true; }
   if (changed) render(true);
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || menuOpen || mergeMenuOpen || syncMenuOpen)) { confirmDelete = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; render(true); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; render(true); } });
 function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "clock" : "dot-circle"; }
 function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, onClick: () => void) {
   const b = el("button", { class: "wide " + cls }, iconName ? icon(iconName, 13) : null, label);
@@ -1434,7 +1435,7 @@ function remoteCommits(c: Snapshot["changes"]): Node[] {
 let syncMenuOpen = false;
 // "resolve" merges the base and has the agent resolve the conflicts (offered only when merging would conflict);
 // "finish" resolves the conflicts of a merge, rebase, cherry-pick or revert that already stopped on them.
-type SyncAction = { action: "publish" | "push" | "pull" | "merge-base" | "rebase-base" | "resolve" | "finish" | "delete"; danger?: boolean; label: string; icon: keyof typeof PATHS; what: string; idle?: string; hint?: string; warn?: boolean; cue?: string };
+type SyncAction = { action: "publish" | "push" | "pull" | "merge-base" | "rebase-base" | "resolve" | "finish" | "abort" | "delete"; danger?: boolean; label: string; icon: keyof typeof PATHS; what: string; idle?: string; hint?: string; warn?: boolean; cue?: string };
 function syncBar(c: Snapshot["changes"]) {
   if (!c) return null;
   const base = c.base || "origin/main", published = Boolean(c.upstream);
@@ -1449,7 +1450,8 @@ function syncBar(c: Snapshot["changes"]) {
   const count = (n: number) => n + " file" + (n === 1 ? "" : "s");
   const wait = stopped ? "Finish or abort the " + op + " first" : "";
   const all: SyncAction[] = [];
-  if (stopped) all.push({ action: "finish", label: "Resolve conflicts (" + count(stopped.files.length) + ")", icon: "alert", warn: true, what: "resolve the conflicts and finish the " + op, hint: "Opens your agent to resolve them and run git " + op + " --continue" });
+  if (stopped) all.push({ action: "finish", label: "Resolve conflicts (" + count(stopped.files.length) + ")", icon: "alert", warn: true, what: "resolve the conflicts and finish the " + op, hint: "Opens your agent to resolve them and run git " + op + " --continue" },
+    { action: "abort", label: "Abort " + op, icon: "close", danger: true, what: "abort the " + op, hint: "Runs git " + op + " --abort: back to before the " + op + ", throwing away any conflicts already resolved" });
   all.push(
     { action: "publish", label: "Publish Branch", icon: "cloud-up", what: "publish " + c.branch, idle: wait || (published ? "Already published to " + c.upstream : "") },
     { action: "push", label: "Push", icon: "arrow-up", what: "push " + c.branch, idle: wait || (!published ? "Publish the branch first" : c.upstreamAhead ? "" : "Nothing to push") },
@@ -1474,6 +1476,7 @@ function syncBar(c: Snapshot["changes"]) {
   const run = (a: SyncAction) => {
     syncMenuOpen = false;
     if (a.action === "delete") { confirmDelete = true; render(true); return; }
+    if (a.action === "abort") { confirmAbort = true; render(true); return; }
     if (a.action === "finish") void launch({ action: "finish-conflicts" }, a.what);
     else if (a.action === "resolve") void launch({ action: "resolve-conflicts", ...pr }, a.what);
     else if (a.action === "push" || a.action === "pull" || a.action === "publish") void runSync(a.action);
@@ -1483,7 +1486,7 @@ function syncBar(c: Snapshot["changes"]) {
   // Conflict actions on the main button: amber text, no icon (the header already flags the conflicts). The menu keeps icons.
   const face = (a: SyncAction, size: number) => a.warn && size === 13 ? [el("span", { class: "cue" }, a.label)] : [icon(a.icon, size, a.warn ? "cue" : a.danger ? "t-del" : ""), a.danger ? el("span", { class: "t-del" }, a.label) : a.warn ? el("span", { class: "cue" }, a.label) : a.label, a.cue ? el("span", { class: "cue" }, " " + a.cue) : null];
   // While Push, Pull or Publish runs, the main button keeps that action's label with a spinning refresh icon, disabled.
-  const running = all.find(x => ((x.action === "push" || x.action === "pull" || x.action === "publish" || x.action === "delete") && launching.has(x.action)) || (x.action === "merge-base" && launching.has("merge")) || (x.action === "rebase-base" && launching.has("rebase")));
+  const running = all.find(x => ((x.action === "push" || x.action === "pull" || x.action === "publish" || x.action === "delete") && launching.has(x.action)) || (x.action === "merge-base" && launching.has("merge")) || (x.action === "rebase-base" && launching.has("rebase")) || (x.action === "abort" && launching.has("abort")));
   const mainBtn = running
     ? el("button", { class: "main", title: running.label + " in progress" }, icon("refresh", 13, "spin"), running.label)
     : diverged ? el("button", { class: "main", title: divergedHint }, icon("alert", 13, "cue"), "Diverged from remote")
@@ -1504,6 +1507,9 @@ function syncBar(c: Snapshot["changes"]) {
     split.append(list);
   }
   // No Cancel button: clicking anywhere outside the confirmation, or Escape, dismisses it.
+  if (confirmAbort && stopped) return el("div", { class: "sync-wrap" }, split, el("div", { class: "confirm abort-confirm" },
+    "Runs git " + op + " --abort, which puts " + (c.branch || "the branch") + " back where it was before the " + op + ". Conflicts already resolved, by you or an agent, are thrown away. Nothing is pushed.",
+    wide("danger", "Abort " + op, "close", () => { confirmAbort = false; void runSync("abort"); })));
   if (confirmDelete && merged) return el("div", { class: "sync-wrap" }, split, el("div", { class: "confirm delete-confirm" },
     "Checks that nothing is uncommitted and every commit is in #" + merged.number + ", then runs the repository's archive hooks and removes this workspace and its worktree with Orca. The local branch is deleted only if Orca can prove it's merged; the remote branch is kept.",
     wide("danger", "Delete Workspace", "trash", () => { confirmDelete = false; void deleteWorkspace(merged.number); })));
@@ -1529,7 +1535,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";

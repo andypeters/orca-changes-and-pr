@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROUTE_GROUPS, groupOf, resolveRoutes, discoverAgents, modelLabel, withModel, MODEL_FLAG_AGENTS } from "./agents";
-import { changes, patch, safePath, git, run, prBranch, tracking } from "./git";
+import { changes, patch, safePath, git, run, prBranch, tracking, operation } from "./git";
 import { pullRequest, jobSteps, branchRuns } from "./github";
 import { checkState, checkTone } from "./view";
 import { command } from "./git";
@@ -174,7 +174,10 @@ export function cleanOutput(lines: string[]): string[] {
 // What each direct sync action runs, or why it refuses. Detached HEAD and main/master are never pushed.
 // track: the upstream's remote and branch name; when the local branch is renamed (feat/x-2 tracking origin/feat/x),
 // Push names the remote branch explicitly, since a plain git push refuses mismatched names.
-export function syncPlan(action: SyncKind, branch: string, upstream: string, track?: { remote: string; remoteBranch: string } | null, base = ""): { label: string; args: string[] } | { refuse: string } {
+export function syncPlan(action: SyncKind, branch: string, upstream: string, track?: { remote: string; remoteBranch: string } | null, base = "", op?: Operation): { label: string; args: string[] } | { refuse: string } {
+  // Abort a merge, rebase, cherry-pick or revert that stopped on conflicts. Checked before the branch, since a rebase
+  // in progress leaves HEAD detached.
+  if (action === "abort") return op ? { label: "Abort the " + op, args: [op, "--abort"] } : { refuse: "No merge, rebase, cherry-pick or revert is in progress" };
   if (!branch) return { refuse: "HEAD is detached; check out a branch first" };
   // Merge or rebase onto the branch base: plain Git, never forced. A conflict stops it for Resolve conflicts.
   if (action === "merge" || action === "rebase") {
@@ -195,6 +198,7 @@ export function syncPlan(action: SyncKind, branch: string, upstream: string, tra
 export function syncSummary(action: SyncKind, output: string, branch: string): string {
   const range = /\b([0-9a-f]{7,})\.\.([0-9a-f]{7,})\b/.exec(output);
   if (/Everything up-to-date|Already up to date|is up to date/i.test(output)) return action === "push" || action === "publish" ? "Nothing to push" : "Already up to date";
+  if (action === "abort") return "Aborted; " + (branch || "the branch") + " is back where it was before";
   if (action === "merge") return "Merged the base into " + branch;
   if (action === "rebase") return "Rebased " + branch + "; pushing it now needs a force push, which the panel won't do";
   if (action === "pull") return range ? "Pulled " + range[1] + ".." + range[2] : "Pulled";
@@ -405,12 +409,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   const syncing = new Set<string>();
   orca.panels.handle("sync", async ({ target: expected, action }) => {
     const t = await validate(expected);
-    if (!["push", "pull", "publish", "merge", "rebase"].includes(action)) throw new Error("Unknown sync action");
+    if (!["push", "pull", "publish", "merge", "rebase", "abort"].includes(action)) throw new Error("Unknown sync action");
     if (syncing.has(t.id)) throw new Error("A Git run is already going for this workspace");
     const branch = (await git(t.path, ["branch", "--show-current"])).trim();
     const upstream = (await git(t.path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).catch(() => "")).trim();
     const base = action === "merge" || action === "rebase" ? cache.get(key(t))?.changes?.base || "" : "";
-    const plan = syncPlan(action, branch, upstream, upstream ? await tracking(t.path).catch(() => null) : null, base);
+    const op = action === "abort" ? await operation(t.path).catch(() => undefined) : undefined;
+    const plan = syncPlan(action, branch, upstream, upstream ? await tracking(t.path).catch(() => null) : null, base, op);
     if ("refuse" in plan) throw new Error(plan.refuse);
     if (base) {
       // Git refuses a rebase with local changes and a merge can trip over them; ask for a clean tree up front.
