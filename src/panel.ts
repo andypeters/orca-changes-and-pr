@@ -246,9 +246,8 @@ svg { flex: none; display: block; }
 .tab:focus-visible { outline: 1px solid var(--orca-ring); }
 .tab .n { font-variant-numeric: tabular-nums; opacity: 0.75; }
 .tab .flag { width: 6px; height: 6px; border-radius: 50%; background: var(--del); }
-.tab .flag.warning, .pr-chip .flag.warning { background: var(--mod); }
-.tab .flag.success, .pr-chip .flag.success { background: var(--add); }
-.pr-chip .flag { width: 6px; height: 6px; border-radius: 50%; background: var(--del); }
+.tab .flag.warning { background: var(--mod); }
+.tab .flag.success { background: var(--add); }
 .ready-line { display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; line-height: 1.4; color: var(--orca-muted-foreground); }
 .ready-line svg { flex: none; margin-top: 2px; }
 .ready-line.warn { color: color-mix(in srgb, var(--mod) 75%, var(--orca-muted-foreground)); line-height: 1.3; }
@@ -752,7 +751,7 @@ const remoteBody = el("div");
 const remotePane = el("div", { role: "tabpanel" }, prSlot, configBox, remoteBody);
 // Agent and sync notices sit under the tabs so they show on Local and Remote alike.
 const noticeSlot = el("div");
-// Compact PR status on the branch line, right-aligned: icon, number and state. Opens Remote, where the full card is.
+// Compact PR status on the branch line, right-aligned: the icon (coloured by state) and number. Opens Remote, where the full card is.
 const prChip = el("button", { class: "pr-chip", hidden: "" });
 prChip.addEventListener("click", () => { tab = "remote"; void orca.storage.set("tab", "remote").catch(() => undefined); render(true); });
 function drawPrChip(p: PullRequest | PrHint | undefined) {
@@ -761,9 +760,8 @@ function drawPrChip(p: PullRequest | PrHint | undefined) {
   const st = p.isDraft ? "draft" : p.state.toLowerCase();
   prChip.className = "pr-chip pr-" + st;
   prChip.title = "#" + p.number + " " + p.title.slice(0, 300) + " (" + (p.isDraft ? "Draft" : titleCase(p.state)) + "; open Remote for details)";
-  // Readiness needs the full PR; an index entry draws the chip without the dot.
-  const ready = "statusCheckRollup" in p ? mergeReadiness(p, conflictsResolvedLocally(data)) : null;
-  prChip.replaceChildren(icon("pr", 13), el("span", { class: "num" }, "PR #" + p.number), ready ? el("span", { class: "flag " + ready, title: ready === "success" ? "Ready to merge" : ready === "danger" ? "Failing checks or conflicts" : "Checks running, or GitHub is blocking the merge" }) : "");
+  // No readiness dot: the Remote tab's dot and the PR card already say it.
+  prChip.replaceChildren(icon("pr", 13), el("span", { class: "num" }, "PR #" + p.number));
 }
 document.body.append(
   el("div", { class: "top" },
