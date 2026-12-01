@@ -1143,18 +1143,22 @@ function prCard(s: Snapshot) {
 }
 
 // Alert row with an agent button, like the PR tab's "Conflicts block this PR" / Resolve.
+// button "" leaves the row as a status line, for when the sync button already offers the same action.
 function alertRow(iconName: keyof typeof PATHS, tone: string, title: string, body: string, button: string, action: AgentRequest["action"], what: string, pr?: number) {
-  const b = el("button", { class: "agent-btn", title: "Opens your agent in a new terminal" }, icon("sparkles", 15), button);
-  b.disabled = launching.has(action);
-  b.addEventListener("click", () => void launch({ action, ...(pr ? { pr } : {}) }, what));
+  let b: HTMLButtonElement | null = null;
+  if (button) {
+    b = el("button", { class: "agent-btn", title: "Opens your agent in a new terminal" }, icon("sparkles", 15), button);
+    b.disabled = launching.has(action);
+    b.addEventListener("click", () => void launch({ action, ...(pr ? { pr } : {}) }, what));
+  }
   return el("div", { class: "alert" + (action === "fix-checks" ? " compact" : ""), role: "status", title: body }, icon(iconName, 16, tone), el("div", { class: "a-text" }, el("div", { class: "a-title" }, title), el("div", { class: "a-body" }, body)), b);
 }
-function conflictBlock(n: ConflictNotice, pr?: number, compact = false) {
-  const parts: Node[] = [alertRow("alert", "t-amber", n.title, n.body, "Resolve", n.action, n.action === "finish-conflicts" ? "resolve the conflicts and finish the " + (data.changes?.operation || "merge") : "resolve the conflicts with " + (n.base || "the base branch"), pr)];
+function conflictBlock(n: ConflictNotice, pr?: number, compact = false, button = true) {
+  const parts: Node[] = [alertRow("alert", "t-amber", n.title, n.body, button ? "Resolve" : "", n.action, n.action === "finish-conflicts" ? "resolve the conflicts and finish the " + (data.changes?.operation || "merge") : "resolve the conflicts with " + (n.base || "the base branch"), pr)];
   if (compact) {
     const row = parts[0] as HTMLElement;
     row.classList.add("compact");
-    row.querySelector(".a-text")?.setAttribute("title", [n.title, n.body, ...(n.behind ? [n.behind + " commits behind"] : []), ...n.files].join("\n"));
+    row.querySelector(".a-text")?.setAttribute("title", [n.title, n.body, ...(n.behind ? [n.behind + " commits behind"] : []), ...n.files, ...(button ? [] : ["Merge and resolve, above, has your agent fix them"])].join("\n"));
     return parts;
   }
   const facts = el("div", { class: "facts" });
@@ -1400,7 +1404,8 @@ function markdown(src: string): Node[] {
 function remoteView(s: Snapshot, t: Target): Node[] {
   const p = s.pr, c = s.changes, out: Node[] = [];
   const { remote } = conflictNotices(s);
-  if (remote) out.push(...conflictBlock(remote, p?.state === "OPEN" ? p.number : undefined, true));
+  // When Merge and resolve is the sync button's main action, the row only names the conflicts; no second Resolve.
+  if (remote) out.push(...conflictBlock(remote, p?.state === "OPEN" ? p.number : undefined, true, !resolveLeadsSync(s.changes)));
   else if (c?.conflictError) out.push(callout(c.conflictError, "Couldn't check for conflicts with " + (c.base || "the base branch")));
   if (!p && !s.prError) { out.push(...checksSkeleton()); return out; }
   if (!p) {
@@ -1435,6 +1440,14 @@ function remoteCommits(c: Snapshot["changes"]): Node[] {
 let syncMenuOpen = false;
 // "resolve" merges the base and has the agent resolve the conflicts (offered only when merging would conflict);
 // "finish" resolves the conflicts of a merge, rebase, cherry-pick or revert that already stopped on them.
+// Merging the base would conflict (the notice Remote shows), only when it's about this branch's base and no
+// operation is already stopped.
+function predictedConflict(c: NonNullable<Snapshot["changes"]>) {
+  const n = conflictNotices(data);
+  return !n.local && n.remote && n.remote.base === (c.base || "origin/main") ? n.remote : null;
+}
+// Merge and resolve takes the sync button's main slot once the branch is published and has nothing to pull.
+function resolveLeadsSync(c: Snapshot["changes"]) { return Boolean(c && predictedConflict(c) && c.upstream && !c.upstreamBehind); }
 type SyncAction = { action: "publish" | "push" | "pull" | "merge-base" | "rebase-base" | "resolve" | "finish" | "abort" | "delete"; danger?: boolean; label: string; icon: keyof typeof PATHS; what: string; idle?: string; hint?: string; warn?: boolean; cue?: string };
 function syncBar(c: Snapshot["changes"]) {
   if (!c) return null;
@@ -1446,7 +1459,7 @@ function syncBar(c: Snapshot["changes"]) {
   const stopped = notices.local;
   const op = c.operation || "merge";
   // Stage 1: merging the base would conflict (the notice Remote shows), only when it's about this base.
-  const predicted = !stopped && notices.remote && notices.remote.base === base ? notices.remote : null;
+  const predicted = predictedConflict(c);
   const count = (n: number) => n + " file" + (n === 1 ? "" : "s");
   const wait = stopped ? "Finish or abort the " + op + " first" : "";
   const all: SyncAction[] = [];
