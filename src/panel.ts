@@ -709,9 +709,8 @@ renameSave.addEventListener("click", () => void saveRename());
 renameInput.addEventListener("keydown", e => { if (e.key === "Enter") void saveRename(); if (e.key === "Escape") endRename(); });
 const errorSlot = el("div");
 const tabsBar = el("div", { class: "tabs", role: "tablist", "aria-label": "Pull request sections" });
-const localAlert = el("div");
 const filterRow = el("div", { class: "filter-row" }, el("label", { class: "picker" }, pickerLabel, icon("chevron", 12, "chev"), select), total, el("div", { class: "spacer" }), viewToggle);
-const localPane = el("div", { role: "tabpanel" }, localAlert, filterRow, content);
+const localPane = el("div", { role: "tabpanel" }, filterRow, content);
 const remoteBody = el("div");
 const remotePane = el("div", { role: "tabpanel" }, prSlot, configBox, remoteBody);
 // Agent and sync notices sit under the tabs so they show on Local and Remote alike.
@@ -1574,9 +1573,11 @@ function render(force = false) {
   plusTotal.textContent = plus ? "+" + plus.toLocaleString("en-US") : "";
   minusTotal.textContent = minus ? "−" + minus.toLocaleString("en-US") : "";
   const staged = files.filter(x => x.group === "Staged"), committedFiles = files.filter(x => x.group === "Committed");
-  const unstaged = files.filter(x => x.group === "Unstaged" || x.group === "Untracked");
+  // Files left conflicted by a stopped merge, rebase, cherry-pick or revert get their own section, ahead of the rest.
+  const conflicted = files.filter(x => x.status === "Conflict");
+  const unstaged = files.filter(x => (x.group === "Unstaged" || x.group === "Untracked") && x.status !== "Conflict");
   const arrange = viewMode === "list" ? buildList : buildTree;
-  const order = [...arrange(staged).order, ...arrange(unstaged).order, ...arrange(committedFiles).order];
+  const order = [...arrange(conflicted).order, ...arrange(staged).order, ...arrange(unstaged).order, ...arrange(committedFiles).order];
   const parts: Child[] = [];
   errorSlot.replaceChildren(...(error ? [callout(error, undefined, true)] : []));
   // Tabs show once a worktree is read; without one, the Local pane carries the workspace's empty view.
@@ -1585,8 +1586,6 @@ function render(force = false) {
   if (t) drawTabs(s, (c?.files || []).length);
   localPane.hidden = shown !== "local"; remotePane.hidden = shown !== "remote";
   filterRow.hidden = !t || !c;
-  const notices = conflictNotices(s);
-  localAlert.replaceChildren(...(t && notices.local ? conflictBlock(notices.local, undefined, true) : []));
   if (t && shown === "remote") remoteBody.replaceChildren(...remoteView(s, t));
   noticeSlot.replaceChildren(...(notice ? [noticeView("padding: 8px 10px 0 14px")] : []));
   drawPrChip(t ? s.pr : undefined);
@@ -1601,7 +1600,11 @@ function render(force = false) {
       // Once the PR is merged, the branch's committed work is already in the base: grey it out and say so. Commits made
       // after the merged head stay normal; if there are any, the files can't be split by commit, so they stay normal too.
       const m = mergedState(s);
-      parts.push(fileSection(t, "Staged changes", staged, commitBtn), fileSection(t, "Uncommitted", unstaged, staged.length ? null : commitBtn), fileSection(t, "Committed on branch", committedFiles, null, m && m.from === 0 ? { label: "Merged into " + m.base, hint: "These changes were merged into " + m.base + " in #" + m.number + "; they're still in this worktree until you delete it" } : undefined));
+      // The sync button's Resolve conflicts finishes the operation, so this section only names it; no second button.
+      const op = c.operation || "merge";
+      const conflicts = fileSection(t, "Conflicts", conflicted);
+      if (conflicts) conflicts.firstElementChild?.setAttribute("title", op.charAt(0).toUpperCase() + op.slice(1) + " stopped on conflicts. Resolve conflicts, above, has your agent fix them and finish the " + op + ".");
+      parts.push(conflicts, fileSection(t, "Staged changes", staged, commitBtn), fileSection(t, "Uncommitted", unstaged, staged.length ? null : commitBtn), fileSection(t, "Committed on branch", committedFiles, null, m && m.from === 0 ? { label: "Merged into " + m.base, hint: "These changes were merged into " + m.base + " in #" + m.number + "; they're still in this worktree until you delete it" } : undefined));
       if (filter !== "uncommitted") parts.push(commitsSection("Commits", c.commits || [], "local", c.repoUrl, m ? (m.from === 0 ? "All of this branch's commits were merged in #" + m.number : m.from + " commit" + (m.from === 1 ? "" : "s") + " made after #" + m.number + " merged aren't in " + m.base) : "This branch's commits since it left " + (c.base || "its base") + ", newest first", undefined, m ? m.from : -1));
       if (files.length === 0) parts.push(emptyView(changesEmpty(filter, c.base, c.branch, m && m.from === 0 ? m : undefined), m && m.from === 0 ? "merged-empty" : ""));
       if (c.partial) parts.push(callout("Showing the first 200 file entries."));
