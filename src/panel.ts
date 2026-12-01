@@ -152,13 +152,12 @@ svg { flex: none; display: block; }
 .prcard-icon.pr-open { color: var(--add); } .prcard-icon.pr-merged { color: var(--merged); } .prcard-icon.pr-closed { color: var(--del); }
 .prcard-num { font-size: 12.5px; font-weight: 600; color: var(--orca-foreground); cursor: pointer; }
 .prcard-num:hover { text-decoration: underline; }
-.state { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid currentColor; }
+.state { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 4px; font-size: 9px; line-height: 1; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid currentColor; }
 .state.open { color: var(--add); background: color-mix(in srgb, var(--add) 12%, transparent); border-color: color-mix(in srgb, var(--add) 45%, transparent); }
 .state.draft { color: var(--orca-muted-foreground); background: var(--orca-muted); border-color: var(--orca-border); }
 .state.merged { color: var(--merged); background: color-mix(in srgb, var(--merged) 12%, transparent); border-color: color-mix(in srgb, var(--merged) 45%, transparent); }
 .state.closed { color: var(--del); background: color-mix(in srgb, var(--del) 12%, transparent); border-color: color-mix(in srgb, var(--del) 45%, transparent); }
 .prcard-title { font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.prcard-time { font-size: 10.5px; color: var(--orca-muted-foreground); opacity: 0.8; }
 .prline { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px 0 14px; border-top: 1px solid var(--orca-border); font-size: 13px; color: var(--orca-muted-foreground); }
 .prline.toggle { cursor: pointer; user-select: none; }
 .prline.toggle:hover { background: color-mix(in srgb, var(--orca-accent) 50%, transparent); }
@@ -1218,7 +1217,6 @@ function prSkeleton(h?: PrHint) {
       h ? el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon pr-" + st), el("span", { class: "prcard-num" }, "#" + h.number), el("span", { class: "state " + st }, h.isDraft ? "Draft" : titleCase(h.state)))
         : el("div", { class: "prcard-row" }, icon("pr", 16, "prcard-icon sk-icon"), bar("34px", 12), bar("44px", 20, " pill")),
       h ? el("div", { class: "prcard-title" }, h.title) : el("div", { class: "prcard-title sk-lines" }, bar("92%", 11), bar("60%", 11)),
-      el("div", { class: "prcard-time" }, bar("120px", 9)),
       el("div", { class: "prcard-actions" }, el("span", { class: "sk wide-sk" }))));
 }
 function checksSkeleton(): Node[] {
@@ -1238,7 +1236,6 @@ function prCard(s: Snapshot) {
   num.addEventListener("click", openPr);
   num.addEventListener("keydown", e => { if (e.key === "Enter") openPr(); });
   const stateName = p.isDraft ? "draft" : p.state.toLowerCase();
-  const updated = p.updatedAt ? new Date(p.updatedAt) : null;
   const menu = el("div", { class: "menu-wrap" }, iconButton("more", "More actions", () => { menuOpen = !menuOpen; render(true); }));
   if (menuOpen) {
     const item = (label: string, fn: () => void) => { const b = el("button", {}, label); b.addEventListener("click", () => { menuOpen = false; fn(); render(true); }); return b; };
@@ -1297,7 +1294,6 @@ function prCard(s: Snapshot) {
         // Refresh lives in the menu (Open on GitHub, Link a different pull request, Refresh).
         el("div", { class: "spacer" }), menu),
       prTitleView(p),
-      el("div", { class: "prcard-time" }, updated && !isNaN(updated.getTime()) ? "PR updated " + updated.toLocaleString() : "Fetched " + ago(p.at)),
       ready, actions.childNodes.length ? actions : null));
   if (s.prError) card.append(callout(s.prError, "Pull request data is stale"));
   return card;
