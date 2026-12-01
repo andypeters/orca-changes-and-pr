@@ -3,7 +3,7 @@
 import type { Snapshot, FileChange, Target, PullRequest, AgentRequest, MergeMethod, Check, Step, Session, Commit, Comment, Routes, RouteGroup, AgentChoice, Route, PrHint } from "./protocol";
 import { graphRows, mergeReadiness, localGap } from "./view";
 import { promptChoices } from "./view";
-import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice } from "./view";
+import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice, type Tone } from "./view";
 
 const CSS = `
 :root { color-scheme: dark; --add: #73c991; --mod: #e2c08d; --del: #e5534b; --ren: #73c991; --con: #e5534b; --plus: #81b88b; --merged: #a371f7; --diff-add: rgba(115, 201, 145, 0.12); --diff-del: rgba(229, 83, 75, 0.13); --diff-add-gutter: rgba(115, 201, 145, 0.22); --diff-del-gutter: rgba(229, 83, 75, 0.24); }
@@ -422,6 +422,9 @@ img.cm-av { object-fit: cover; background: none; }
 .desc-head .rename-btn { opacity: 0; width: 20px; height: 20px; flex: none; margin-left: 6px; }
 .desc-head:hover .rename-btn, .desc-head:focus-within .rename-btn { opacity: 1; }
 .ck-explain { padding: 8px 12px 10px 33px; border-bottom: 1px solid var(--orca-border); font-size: 12px; line-height: 1.5; color: var(--orca-muted-foreground); }
+.ck-sum .ck-counts { display: inline-flex; align-items: center; gap: 12px; margin-left: 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ck-sum .ck-count { display: inline-flex; align-items: center; gap: 5px; margin-left: 0; font-size: 12px; color: var(--orca-muted-foreground); }
+.ck-sum .ck-count svg { flex: none; }
 .ck-sum .ck-status { margin-left: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-sum .ck-link { margin-left: auto; flex: none; }
 .ck-sum .ck-note + .ck-link { margin-left: 4px; }
@@ -1157,7 +1160,7 @@ document.addEventListener("click", e => {
   if (changed) render(true);
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; render(true); } });
-function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "clock" : "dot-circle"; }
+function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "loader" : "dot-circle"; }
 function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, onClick: () => void) {
   const b = el("button", { class: "wide " + cls }, iconName ? icon(iconName, 13) : null, label);
   b.addEventListener("click", onClick);
@@ -1429,10 +1432,18 @@ function actionsLink() {
 }
 // The checks list, like the PR tab's: a summary line that folds the rows, failing first. Used for PR checks and, with
 // no PR, for the branch's own GitHub Actions runs.
+// Like Orca's PR tab: one icon and count per state, passing first, then failing, pending and unknown.
+function checkCounts(checks: Check[], fallback: string): Node[] {
+  const n: Record<Tone, number> = { success: 0, danger: 0, warning: 0, neutral: 0 };
+  for (const c of checks) n[checkTone(checkState(c))]++;
+  const groups = ([["success", "passing"], ["danger", "failing"], ["warning", "pending"], ["neutral", "unknown"]] as const).filter(([tone]) => n[tone]);
+  if (!groups.length) return [el("span", { class: "ck-status" }, fallback)];
+  return [el("span", { class: "ck-counts" }, ...groups.map(([tone, label]) => el("span", { class: "ck-count" }, icon(toneIcon(tone), 13, "t-" + tone), n[tone] + " " + label)))];
+}
 function checksList(t: Target, checks: Check[], note = ""): Node[] {
   const summary = checkSummary({ statusCheckRollup: checks } as PullRequest), checksOpen = checksExpanded ?? true;
   const line = el("div", { class: "ck-sum" + (checksOpen ? " open" : ""), role: "button", tabindex: "0", "aria-expanded": String(checksOpen) },
-    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), icon(toneIcon(summary.tone), 13, "st t-" + summary.tone), el("span", {}, summary.text), note ? el("span", { class: "ck-note" }, note) : null, actionsLink());
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), ...checkCounts(checks, summary.text), note ? el("span", { class: "ck-note" }, note) : null, actionsLink());
   const toggle = () => { checksExpanded = !checksOpen; saveSections(); render(true); };
   line.addEventListener("click", toggle);
   line.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
