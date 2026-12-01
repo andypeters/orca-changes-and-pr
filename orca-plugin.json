@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "changes-and-pr-sidebar",
   "name": "Changes and PR",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local changes and GitHub pull requests in one Orca sidebar tab, with workspace titles, issue links, and status at a glance.",
   "license": "MIT",
   "cover": {
