@@ -65,7 +65,7 @@ declare module "orca" {
     "deleteWorkspace": { input: { target: Target; pr: number }; output: { removed: true } };
     "replySession": { input: { workspaceId?: string; terminalId: string; text: string; enter: boolean }; output: { accepted: boolean } };
     "markReady": { input: { target: Target; pr: number }; output: { ok: boolean; summary: string } };
-    "editPrTitle": { input: { target: Target; pr: number; title: string }; output: { ok: boolean; summary: string } };
+    "editPr": { input: { target: Target; pr: number; title?: string; body?: string }; output: { ok: boolean; summary: string } };
     "closePr": { input: { target: Target; pr: number }; output: { ok: boolean; summary: string } };
     "showTerminal": { input: { terminalId: string }; output: { focused: boolean } };
     "projectIcon": { input: { target: Target }; output: { dataUrl: string | null } };

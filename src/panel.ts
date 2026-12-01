@@ -410,6 +410,16 @@ img.cm-av { object-fit: cover; background: none; }
 .ck-sum.ck-empty:hover { background: none; }
 .ck-sum.ck-empty .chev { visibility: hidden; }
 .desc-body { margin: 0; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
+.desc-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
+.desc-edit textarea { min-height: 140px; resize: vertical; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--orca-input); background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); color: var(--orca-foreground); font: inherit; font-size: 12.5px; line-height: 1.5; }
+.desc-edit textarea:focus { outline: 1px solid var(--orca-ring); }
+.desc-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.desc-actions button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; }
+.desc-actions .save { background: var(--orca-foreground); color: var(--orca-background); }
+.desc-actions .save:disabled { opacity: 0.5; }
+.desc-actions .cancel { color: var(--orca-muted-foreground); }
+.desc-actions .cancel:hover { color: var(--orca-foreground); }
+.ck-sum.t-line .rename-btn { margin-left: 6px; }
 .ck-explain { padding: 8px 12px 10px 33px; border-bottom: 1px solid var(--orca-border); font-size: 12px; line-height: 1.5; color: var(--orca-muted-foreground); }
 .ck-sum .ck-status { margin-left: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-sum .ck-link { margin-left: auto; flex: none; }
@@ -1014,7 +1024,7 @@ async function saveTitle() {
   if (!t || !p || !title || title === p.title) { editingTitle = false; render(true); return; }
   titleSave.disabled = true;
   try {
-    const r = await orca.plugin.request("editPrTitle", { target: t, pr: p.number, title }, { timeoutMs: 90000 });
+    const r = await orca.plugin.request("editPr", { target: t, pr: p.number, title }, { timeoutMs: 90000 });
     if (r.ok) { data = { ...data, pr: { ...p, title } }; editingTitle = false; } else showNotice("danger", r.summary);
     void refresh(true, true);
   } catch (e) { showNotice("danger", "Couldn't rename #" + p.number + ": " + reason(e)); }
@@ -1439,13 +1449,38 @@ function checksList(t: Target, checks: Check[], note = ""): Node[] {
 }
 // Comments, like the PR tab's: a collapsible header with the count, All / Humans / Bots, then each comment or review
 // with a body, oldest first. Bodies are drawn from a small Markdown subset as DOM text, never as HTML.
-// The PR's description under Checks, collapsed by default; the header reads None when there isn't one.
+// The PR's description under Checks, collapsed by default; the header reads None when there isn't one. On an open
+// PR a hover pencil edits it in a textarea (built once so typing survives refreshes); Save runs gh pr edit --body.
+let editingDescription = false;
+const descInput = el("textarea", { maxlength: "20000", "aria-label": "Pull request description", placeholder: "Description" });
+const descSave = el("button", { class: "save" }, "Save");
+const descCancel = el("button", { class: "cancel" }, "Cancel");
+descCancel.addEventListener("click", () => { editingDescription = false; render(true); });
+descInput.addEventListener("keydown", e => { if (e.key === "Escape") { editingDescription = false; render(true); } if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void saveDescription(); });
+descSave.addEventListener("click", () => void saveDescription());
+async function saveDescription() {
+  const t = data.target, p = data.pr, body = descInput.value.trim();
+  if (!t || !p || body === (p.description || "").trim()) { editingDescription = false; render(true); return; }
+  descSave.disabled = true;
+  try {
+    const r = await orca.plugin.request("editPr", { target: t, pr: p.number, body }, { timeoutMs: 90000 });
+    if (r.ok) { data = { ...data, pr: { ...p, description: body } }; editingDescription = false; descriptionOpen = true; } else showNotice("danger", r.summary);
+    void refresh(true, true);
+  } catch (e) { showNotice("danger", "Couldn't update the description of #" + p.number + ": " + reason(e)); }
+  descSave.disabled = false; void pollActivity(); render(true);
+}
 function descriptionSection(p: PullRequest): Node[] {
   const text = (p.description || "").trim();
-  const open = Boolean(text) && descriptionOpen;
-  const head = el("div", { class: "ck-sum" + (open ? " open" : "") + (text ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
-    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Description"), text ? null : el("span", { class: "ck-status" }, "None"),
-    (() => { const b = iconButton("open", "Open on GitHub", () => void orca.shell?.openExternal(p.url), false, 13); b.classList.add("ck-link"); b.addEventListener("click", e => e.stopPropagation()); return b; })());
+  const editable = p.state === "OPEN";
+  const open = editingDescription || (Boolean(text) && descriptionOpen);
+  const head = el("div", { class: "ck-sum t-line" + (open ? " open" : "") + (text || editingDescription ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Description"), text || editingDescription ? null : el("span", { class: "ck-status" }, "None"));
+  if (editable && !editingDescription) {
+    const b = iconButton("pencil", text ? "Edit the description" : "Add a description", () => { descInput.value = text; editingDescription = true; render(true); descInput.focus(); }, false, 12);
+    b.classList.add("rename-btn"); b.addEventListener("click", e => e.stopPropagation()); head.append(b);
+  }
+  head.append((() => { const b = iconButton("open", "Open on GitHub", () => void orca.shell?.openExternal(p.url), false, 13); b.classList.add("ck-link"); b.addEventListener("click", e => e.stopPropagation()); return b; })());
+  if (editingDescription) return [head, el("div", { class: "desc-edit" }, descInput, el("div", { class: "desc-actions" }, descCancel, descSave))];
   if (!text) return [head];
   const toggle = () => { descriptionOpen = !descriptionOpen; saveSections(); render(true); };
   head.addEventListener("click", toggle);
@@ -1686,7 +1721,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, editingDescription, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
@@ -2012,7 +2047,7 @@ orca.on("workspace.changed", ({ context }) => {
   const id = context?.workspaceId || "", cached = id ? snapCache.get(id) : undefined;
   eventBranch = context?.branch || "";
   generation++; patchGeneration++; settledAt = Date.now();
-  selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear(); editingTitle = false;
+  selected = null; preview = null; error = ""; configBox.hidden = true; closedFolders.clear(); expandedChecks.clear(); steps.clear(); editingTitle = false; editingDescription = false;
   footerLines = undefined; footerSelected = "";
   sessions = sessionCache.get(id) || []; footerWorkspace = id || null;
   if (cached) {
