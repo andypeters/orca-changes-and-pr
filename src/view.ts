@@ -196,7 +196,7 @@ export function repoFromPr(pr: PullRequest | undefined): string | null {
 export function issueBadges(branch: string, pr: PullRequest | undefined, linearWorkspace: string): IssueBadge[] {
   const out: IssueBadge[] = [];
   const fromUrls = (pr?.linearUrls || []).map(u => /\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)/.exec(u)?.[1].toUpperCase()).filter((k): k is string => Boolean(k));
-  const keys = [...new Set([linearKey(branch), ...linearKeysIn(pr?.title || ""), ...fromUrls].filter((k): k is string => Boolean(k)))].slice(0, 3);
+  const keys = [...new Set([linearKey(branch), ...linearKeysIn(pr?.title || ""), ...fromUrls].filter((k): k is string => Boolean(k)))].slice(0, 6);
   for (const key of keys) {
     const url = linearUrl(key, pr, linearWorkspace);
     out.push({ kind: "linear", label: key, url, hint: url ? "Open " + key + " in Linear" : "Set your Linear workspace in this plugin's settings to open " + key });
@@ -207,7 +207,7 @@ export function issueBadges(branch: string, pr: PullRequest | undefined, linearW
     const n = Number(m[1]);
     if (n !== pr?.number && !issues.some(i => i.number === n)) issues.push({ number: n, url: repo + "/issues/" + n });
   }
-  for (const issue of issues.slice(0, 3)) out.push({ kind: "github", label: "#" + issue.number, url: issue.url, hint: "Open #" + issue.number + " on GitHub" });
+  for (const issue of issues.slice(0, 6)) out.push({ kind: "github", label: "#" + issue.number, url: issue.url, hint: "Open #" + issue.number + " on GitHub" });
   return out;
 }
 

@@ -3,7 +3,7 @@
 import type { Snapshot, FileChange, Target, PullRequest, AgentRequest, MergeMethod, Check, Step, Session, Commit, Comment, Routes, RouteGroup, AgentChoice, Route, PrHint } from "./protocol";
 import { graphRows, mergeReadiness, localGap } from "./view";
 import { promptChoices } from "./view";
-import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice, type Tone } from "./view";
+import { buildTree, buildList, parseDiff, issueBadges, letter, kind, iconFor, count, fileKey, titleCase, checkState, checkTone, checkSummary, ago, duration, checkTime, mergeBlock, mergeCaution, conflictsResolvedLocally, failingChecks, conflictNotices, tabAttention, workspaceEmpty, changesEmpty, prEmpty, type Icon, type Row, type Empty, type ConflictNotice, type Tone, type IssueBadge } from "./view";
 
 const CSS = `
 :root { color-scheme: dark; --add: #73c991; --mod: #e2c08d; --del: #e5534b; --ren: #73c991; --con: #e5534b; --plus: #81b88b; --merged: #a371f7; --diff-add: rgba(115, 201, 145, 0.12); --diff-del: rgba(229, 83, 75, 0.13); --diff-add-gutter: rgba(115, 201, 145, 0.22); --diff-del-gutter: rgba(229, 83, 75, 0.24); }
@@ -23,6 +23,9 @@ svg { flex: none; display: block; }
 .badge.link { cursor: pointer; color: var(--orca-foreground); }
 .badge.link:hover { background: var(--orca-accent); }
 .badge.linear svg { color: #5e6ad2; }
+.badge.more { padding: 0 5px; }
+.issues-menu { top: 24px; min-width: 140px; }
+.issues-menu .m-item svg.linear-mark { color: #5e6ad2; }
 .proj-img { flex: none; width: 15px; height: 15px; border-radius: 4px; object-fit: cover; }
 /* Title block like Orca's Agent Session History header: workspace name, branch beneath, actions centred on the right. */
 .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
@@ -730,7 +733,7 @@ void orca.settings.get("linearWorkspace").then(v => { linearWorkspace = typeof v
 orca.settings.onDidChange(({ key }) => { if (key === "linearWorkspace") void orca.settings.get("linearWorkspace").then(v => { linearWorkspace = typeof v === "string" ? v : ""; render(true); }); });
 // Linear links also come from PR comments (Linear's bot posts one), and the workspace from any Linear link seen is
 // remembered, so a badge can link even when the setting is empty and this PR has no link.
-let learnedLinear = "";
+let learnedLinear = "", issuesMenuOpen = false;
 void orca.storage.get("linearSlug").then(v => { if (typeof v === "string") { learnedLinear = v; render(true); } }).catch(() => undefined);
 function drawBadges(branch: string, pr: PullRequest | undefined) {
   const pattern = /https:\/\/linear\.app\/[\w-]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+/g;
@@ -738,12 +741,34 @@ function drawBadges(branch: string, pr: PullRequest | undefined) {
   const withLinks = pr && fromComments.length ? { ...pr, linearUrls: [...new Set([...(pr.linearUrls || []), ...fromComments])] } : pr;
   const seen = /^https:\/\/linear\.app\/([\w-]+)\//.exec(withLinks?.linearUrls?.[0] || "")?.[1];
   if (seen && seen !== learnedLinear) { learnedLinear = seen; void orca.storage.set("linearSlug", seen).catch(() => undefined); }
-  badgeSlot.replaceChildren(...issueBadges(branch, withLinks, linearWorkspace.trim() || learnedLinear).map(b => {
-    const node = el("span", { class: "badge " + b.kind + (b.url ? " link" : ""), title: b.hint, role: b.url ? "link" : "note", tabindex: b.url ? "0" : "-1" },
-      b.kind === "linear" ? icon("linear", 11) : githubMark(11), b.label);
-    if (b.url) { const url = b.url; node.addEventListener("click", () => void orca.shell?.openExternal(url)); node.addEventListener("keydown", e => { if (e.key === "Enter") void orca.shell?.openExternal(url); }); }
-    return node;
-  }));
+  const badges = issueBadges(branch, withLinks, linearWorkspace.trim() || learnedLinear);
+  const open = (url: string) => { issuesMenuOpen = false; void orca.shell?.openExternal(url); render(true); };
+  const mark = (b: IssueBadge) => b.kind === "linear" ? icon("linear", 11, "linear-mark") : githubMark(11);
+  // One badge (the branch's own issue comes first), then "+N" for the rest; it lists them all on hover and opens a
+  // menu of links on click.
+  const first = badges[0], rest = badges.slice(1);
+  const nodes: Node[] = [];
+  if (first) {
+    const node = el("span", { class: "badge " + first.kind + (first.url ? " link" : ""), title: first.hint, role: first.url ? "link" : "note", tabindex: first.url ? "0" : "-1" }, mark(first), first.label);
+    if (first.url) { const url = first.url; node.addEventListener("click", () => open(url)); node.addEventListener("keydown", e => { if (e.key === "Enter") open(url); }); }
+    nodes.push(node);
+  }
+  if (rest.length) {
+    const more = el("button", { class: "badge link more", title: badges.length + " issues: " + badges.map(b => b.label).join(", "), "aria-haspopup": "menu", "aria-expanded": String(issuesMenuOpen) }, "+" + rest.length);
+    more.addEventListener("click", () => { issuesMenuOpen = !issuesMenuOpen; render(true); });
+    const wrap = el("span", { class: "menu-wrap" }, more);
+    if (issuesMenuOpen) {
+      const list = el("div", { class: "menu issues-menu", role: "menu" });
+      for (const b of badges) {
+        const item = el("button", { role: "menuitem", class: "m-item", title: b.hint }, mark(b), b.label);
+        if (b.url) { const url = b.url; item.addEventListener("click", () => open(url)); } else item.disabled = true;
+        list.append(item);
+      }
+      wrap.append(list);
+    }
+    nodes.push(wrap);
+  }
+  badgeSlot.replaceChildren(...nodes);
   badgeSlot.hidden = !badgeSlot.childNodes.length;
 }
 // GitHub mark: Octicons "mark-github" (MIT), drawn filled.
@@ -1168,13 +1193,13 @@ prSubmit.addEventListener("click", async () => {
 document.addEventListener("click", e => {
   const inside = (sel: string) => e.target instanceof Element && e.target.closest(sel);
   let changed = false;
-  if ((menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; changed = true; }
+  if ((menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen || issuesMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; issuesMenuOpen = false; changed = true; }
   // The sync button opens the delete confirmation, so only clicks outside both dismiss it.
   if (confirmDelete && !inside(".delete-confirm") && !inside(".sync-split")) { confirmDelete = false; changed = true; }
   if (confirmAbort && !inside(".abort-confirm") && !inside(".sync-split")) { confirmAbort = false; changed = true; }
   if (changed) render(true);
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; render(true); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen || issuesMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; issuesMenuOpen = false; render(true); } });
 function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "loader" : "dot-circle"; }
 function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, onClick: () => void) {
   const b = el("button", { class: "wide " + cls }, iconName ? icon(iconName, 13) : null, label);
@@ -1751,7 +1776,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, editingDescription, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), descriptionOpen, editingTitle, editingDescription, commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, issuesMenuOpen, linearWorkspace, learnedLinear, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
