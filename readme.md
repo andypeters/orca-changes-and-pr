@@ -57,6 +57,10 @@ Bump the version in `orca-plugin.json` in a pull request. The Release workflow t
 
 </details>
 
+## Shortcut
+
+Press **⌘⌥G** to open the right sidebar directly to **Changes and PR**. Use **⌘L** to hide or show the right sidebar.
+
 ## License
 
 [MIT](LICENSE). The bundled Geist font is under the [SIL Open Font License](assets/fonts/geist-license.txt).

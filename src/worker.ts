@@ -217,6 +217,18 @@ export function syncFailure(action: SyncKind, output: string): string {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  orca.commands.register("changes-and-pr.open", async () => {
+    const cli = process.env.ORCA_CLI_COMMAND || "orca";
+    const args = ["--environment", "local", "--json"];
+    const { result } = JSON.parse(await command(cli, ["plugin", "list", ...args], homedir())) as {
+      result: { plugins: { pluginKey: string; status: string }[] };
+    };
+    const enabled = new Set(result.plugins.filter(p => p.status === "running" || p.status === "idle").map(p => p.pluginKey));
+    const key = ["local.changes-and-pr-sidebar", "andypeters.changes-and-pr-sidebar"].find(key => enabled.has(key));
+    if (!key) throw new Error("Changes and PR is not enabled in Orca");
+    await command(cli, ["plugin", "open", key, ...args], homedir());
+  });
+
   const cache = new Map<string, Snapshot>();
   const pending = new Map<string, Promise<Snapshot>>();
   async function target(): Promise<Target> {

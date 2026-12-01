@@ -28,6 +28,20 @@
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {
+    "commands": [
+      {
+        "id": "changes-and-pr.open",
+        "title": "Open Changes and PR",
+        "when": "workspace"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "changes-and-pr.open",
+        "key": "Mod+Alt+G",
+        "when": "workspace"
+      }
+    ],
     "panels": [
       {
         "id": "changes-and-pr-sidebar",
