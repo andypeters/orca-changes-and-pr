@@ -102,7 +102,7 @@ export function workspaceEmpty(problem: TargetProblem | undefined, detail?: stri
     case "no-workspace": return { title: "No workspace selected", body: "Select a workspace in the sidebar to see its changes." };
     case "unresolved": return { title: "Workspace not found", body: "Orca couldn't match the focused workspace to a project. Select it again in the sidebar.", action: { label: "Refresh", does: "refresh" } };
     case "folder": return { title: "Not a Git worktree", body: "This workspace is a plain folder. Changes and PR works with Git worktrees." };
-    case "remote": return { title: "This workspace is on another computer", body: "Its files live on a remote host, and this panel can only read workspaces on this computer for now. Orca's built-in Source Control tab shows its changes." };
+    case "remote": return { title: "Remote workspace unavailable", body: "Orca couldn't verify how to reach this workspace. Check the host connection and refresh.", action: { label: "Refresh", does: "refresh" }, detail };
     case "platform": return { title: "Not available here", body: "Changes and PR currently runs on macOS only." };
     case "git-missing": return { title: "Git not found", body: "Install Git, then refresh.", action: { label: "Refresh", does: "refresh" } };
     case "not-git": return { title: "Git couldn't read this workspace", body: "The workspace folder isn't the root of a Git worktree, or Git failed to open it.", action: { label: "Refresh", does: "refresh" }, detail };
@@ -125,6 +125,7 @@ export function prEmpty(s: Snapshot): Empty | null {
   if (/gh auth login|not logged in|authentication|HTTP 401/i.test(error)) return { title: "Not signed in to GitHub", body: "Run gh auth login in a terminal, then refresh.", action: { label: "Refresh", does: "refresh" } };
   if (/no git remotes|none of the git remotes|not a github|could not determine base repo/i.test(error)) return { title: "No GitHub remote", body: "This repository has no GitHub remote, so there's no pull request to show." };
   if (/no pull requests found/i.test(error)) {
+    if (s.target?.address) return { icon: "pr", title: "No pull request", body: "GitHub has no pull request for this branch.", action: { label: "Link a pull request", does: "link-pr" } };
     // Like the stock PR tab: uncommitted work first, then publishing (done from the sync bar), then creating the PR.
     // Every no-PR state is titled "No pull request" with the PR icon, so the section reads as the PR area; the body
     // says exactly what's in the way, with counts, so it never reads as stale.
@@ -193,16 +194,26 @@ export function repoFromPr(pr: PullRequest | undefined): string | null {
   const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/pull\/\d+/.exec(pr?.url || "");
   return m ? m[1] : null;
 }
-export function issueBadges(branch: string, pr: PullRequest | undefined, linearWorkspace: string): IssueBadge[] {
+const GITHUB_ISSUE_PREFIXES = new Set(["issue", "issues", "gh", "fix", "fixes", "bug", "bugfix", "hotfix", "feat", "feature", "chore", "pr", "task"]);
+export function issueBadges(branch: string, pr: PullRequest | undefined, linearWorkspace: string, repoUrl?: string): IssueBadge[] {
   const out: IssueBadge[] = [];
   const fromUrls = (pr?.linearUrls || []).map(u => /\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)/.exec(u)?.[1].toUpperCase()).filter((k): k is string => Boolean(k));
-  const keys = [...new Set([linearKey(branch), ...linearKeysIn(pr?.title || ""), ...fromUrls].filter((k): k is string => Boolean(k)))].slice(0, 6);
+  const branchKey = linearKey(branch);
+  const number = branchKey ? Number(branchKey.split("-")[1]) : 0;
+  const githubIssue = branchKey && !fromUrls.includes(branchKey) &&
+    (GITHUB_ISSUE_PREFIXES.has(branchKey.split("-")[0].toLowerCase()) || pr?.issues?.some(i => i.number === number));
+  const keys = [...new Set([githubIssue ? null : branchKey, ...linearKeysIn(pr?.title || ""), ...fromUrls].filter((k): k is string => Boolean(k)))].slice(0, 6);
   for (const key of keys) {
     const url = linearUrl(key, pr, linearWorkspace);
     out.push({ kind: "linear", label: key, url, hint: url ? "Open " + key + " in Linear" : "Set your Linear workspace in this plugin's settings to open " + key });
   }
   const issues = [...(pr?.issues || [])];
-  const repo = repoFromPr(pr);
+  const repo = repoFromPr(pr) || repoUrl ||
+    /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/issues\/\d+$/.exec(issues[0]?.url || "")?.[1];
+  if (githubIssue && !issues.some(i => i.number === number)) {
+    const url = repo ? repo + "/issues/" + number : null;
+    out.push({ kind: "github", label: "#" + number, url, hint: url ? "Open #" + number + " on GitHub" : "Issue #" + number + " from the branch name" });
+  }
   if (repo) for (const m of (pr?.title || "").matchAll(/(?:^|[\s(])#(\d{1,7})\b/g)) {
     const n = Number(m[1]);
     if (n !== pr?.number && !issues.some(i => i.number === n)) issues.push({ number: n, url: repo + "/issues/" + n });

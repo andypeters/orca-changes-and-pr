@@ -92,6 +92,9 @@ test("finds a Linear key in the branch and links it from the PR or the workspace
   const titled = { number: 7, title: "Fix login (APP-12) and #8, see #7", url: "https://github.com/o/r/pull/7", issues: [], linearUrls: [] } as unknown as PullRequest;
   assert.deepEqual(issueBadges("main", titled, "acme").map(b => [b.label, b.url]), [["APP-12", "https://linear.app/acme/issue/APP-12"], ["#8", "https://github.com/o/r/issues/8"]]);
   assert.deepEqual(issueBadges("main", { ...titled, title: "Bump utf-8 handling" }, "acme"), []);
+  assert.deepEqual(issueBadges("issue-12-fix-login", pr, "acme").filter(b => b.kind === "github").map(b => [b.kind, b.label, b.url]), [["github", "#12", "https://github.com/o/r/issues/12"], ["github", "#45", "https://github.com/o/r/issues/45"]]);
+  assert.deepEqual(issueBadges("andypeters/web-45-x", pr, "acme").map(b => [b.kind, b.label]), [["linear", "WEB-123"], ["github", "#45"]]);
+  assert.deepEqual(issueBadges("gh-7", undefined, "", "https://github.com/o/r").map(b => [b.kind, b.label, b.url]), [["github", "#7", "https://github.com/o/r/issues/7"]]);
 });
 
 const target = { id: "w", projectId: "p", hostId: "local", path: "/x", name: "x" };
@@ -154,6 +157,13 @@ test("names what stands between a published branch and a pull request", () => {
   assert.equal(ready.action?.does, "create-pr"); assert.equal(ready.auto?.does, "create-pr-auto"); assert.equal(ready.auto?.label, "Auto create"); assert.equal(ready.secondary, undefined);
   const empty = prEmpty({ target, changes: { ...c, ahead: 0 }, prError: none })!;
   assert.match(empty.body, /no commits that main doesn't have/); assert.equal(empty.action, undefined);
+});
+
+test("a remote branch without a PR offers a link without a write action", () => {
+  const remote = { ...target, hostId: "runtime:paired", address: { environment: "paired", worktree: "identity:remote" } };
+  const empty = prEmpty({ target: remote, changes: baseChanges, prError: "no pull requests found" })!;
+  assert.equal(empty.action?.does, "link-pr");
+  assert.equal(empty.auto, undefined);
 });
 
 test("graph keeps a straight lane for linear history and branches out for merges", () => {
