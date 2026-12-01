@@ -1,8 +1,8 @@
 # Changes and PR
 
-Review local diffs, track GitHub checks, and manage pull requests from the Orca sidebar for your current worktree.
+One Orca sidebar tab for local changes and your GitHub PR. See what you’ve changed, what’s pushed, and what needs attention.
 
-![Changes and PR for Orca. The Remote panel shows a pull request, its GitHub checks, and a Fix action for a failing check.](assets/cover.png)
+![Changes and PR for Orca, with the workspace header above Local and Remote.](assets/cover.png)
 
 ## Install
 
@@ -17,7 +17,7 @@ Requires **Orca 1.4.282+ on macOS** and **Git 2.38+**. For GitHub checks and pul
 
 3. Review and approve the requested access, then open **Changes and PR** from the plugin picker in the right sidebar.
 
-You can also install the latest release from the terminal.
+Or install from the terminal.
 
 ```sh
 orca plugin install andypeters/orca-changes-and-pr
@@ -25,16 +25,17 @@ orca plugin install andypeters/orca-changes-and-pr
 
 ## What you can do
 
-- **Local** shows staged, uncommitted, and committed files. Open a file in Orca or preview its diff inline.
-- **Remote** shows your pull request, checks, description, and comments. Expand a GitHub Actions check to see its steps.
-- **Git and PR actions** let you push, pull, sync with the base branch, and create, edit, or merge a pull request. After merging, you can remove the workspace from the panel.
-- **Agent actions** can commit changes, draft pull requests, resolve conflicts, fix checks, and address reviews. Use the footer gear to choose an agent and model for each action, then follow its output under **Activity**.
+- **Workspace header** helps you recognize the project by its icon and keeps the branch, issue, and PR links in view. Use the pencil to rename the workspace or the wand to reset its title.
+- **Status dots** flag uncommitted or unpushed work and show whether the PR is ready to merge.
+- **Local and Remote** are one click apart. Preview local files and diffs, then switch to the PR, checks, comments, and pushed commits.
+- **Actions** let you sync the branch, create, edit, or merge the PR, and hand off fixes or reviews to your chosen agent.
+- I added **Activity** because Orca’s plugin API starts agents in separate terminals and returns at launch. The footer shows the status and recent output of agent and Git runs, and lets you reply when an agent needs input.
 
-| Local diff | Remote checks |
+| Local diff | Remote overview |
 | --- | --- |
-| ![Local tab with changed files and an inline diff](assets/screenshot-local.png) | ![Remote tab with a pull request, check results, and the Fix action](assets/screenshot-remote.png) |
+| ![Local tab with changed files and an inline diff](assets/screenshot-local.png) | ![Remote tab with the full worktree header, pull request card, and collapsed Checks, Description, Comments, and Remote commits sections](assets/screenshot-remote.png) |
 
-Screenshots show the current development version with sample worktree and pull request data.
+Screenshots use sample data.
 
 ## Access
 
