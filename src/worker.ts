@@ -571,6 +571,30 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { ok: false, summary };
     }
   });
+  // Close PR, after the person confirmed: gh pr close in the worker, no agent. Same re-read and footer entry as
+  // markReady; the branch is kept.
+  orca.panels.handle("closePr", async ({ target: expected, pr }) => {
+    const t = await validate(expected);
+    const override = String(await orca.storage.get("pr:" + t.id) || "");
+    const selector = override || await prBranch(t.path);
+    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state"], t.path)) as { number: number; url: string; state: string };
+    if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
+    if (current.state !== "OPEN") return { ok: true, summary: "#" + pr + " is already " + current.state.toLowerCase() };
+    const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: "Close #" + pr, startedAt: Date.now(), state: "working" };
+    await remember(t.id, r);
+    try {
+      const result = await run("gh", ["pr", "close", current.url], t.path, { timeout: 60000 });
+      const output = result.stdout + result.stderr, ok = result.code === 0;
+      const summary = ok ? "Closed #" + pr : (output.trim().split("\n").filter(Boolean).pop() || "gh pr close failed").slice(0, 200);
+      await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr close " + pr + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
+      cache.delete(key(t));
+      return { ok, summary };
+    } catch (error) {
+      const summary = message(error);
+      await remember(t.id, { ...r, state: "failed", endedAt: Date.now(), lines: ["$ gh pr close " + pr, "✗ " + summary] });
+      return { ok: false, summary };
+    }
+  });
   // Delete Workspace, after the person confirmed: no agent. Re-reads the PR (it must be merged), refuses uncommitted
   // changes or commits the merged PR doesn't contain, then removes the worktree with Orca's own CLI (no plugin API for
   // it yet), running the repo's archive hooks; a failed hook blocks the removal. --delete-branch only deletes the local branch when Orca can prove it's merged; the remote branch is kept.

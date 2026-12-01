@@ -207,6 +207,10 @@ svg { flex: none; display: block; }
 .menu button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 5px; font-size: 12.5px; }
 .menu button:hover { background: var(--orca-accent); }
 .menu .tick { display: inline-flex; align-items: center; width: 18px; vertical-align: -1px; }
+.menu .m-item { display: flex; align-items: center; gap: 8px; }
+.menu .m-item svg { flex: none; color: var(--orca-muted-foreground); }
+.menu .m-item.t-del svg { color: var(--del); }
+.menu .m-sep { height: 1px; margin: 4px -4px; background: var(--orca-border); }
 .menu button:disabled { opacity: 0.4; cursor: default; background: none; }
 .prform { padding: 12px 10px 14px 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--orca-border); }
 .prform-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
@@ -425,7 +429,7 @@ img.cm-av { object-fit: cover; background: none; }
 
 // Icons: Lucide-style 24px stroke paths (ISC licence), tinted with currentColor.
 const PAGE = "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z M14 2v4a2 2 0 0 0 2 2h4";
-const PATHS: Record<Icon | "wand" | "check" | "loader" | "sparkles" | "alert" | "files" | "chevron-right" | "folder" | "folder-open" | "chevron" | "refresh" | "settings" | "close" | "up" | "down" | "open" | "branch" | "pr" | "check-circle" | "x-circle" | "clock" | "dot-circle" | "eye" | "comment" | "list" | "tree" | "diff" | "trash" | "more" | "ready" | "merge" | "arrow-up" | "arrow-down" | "rebase" | "pencil" | "linear" | "cloud-up", string> = {
+const PATHS: Record<Icon | "wand" | "check" | "loader" | "sparkles" | "alert" | "files" | "chevron-right" | "folder" | "folder-open" | "chevron" | "refresh" | "settings" | "close" | "up" | "down" | "open" | "branch" | "pr" | "check-circle" | "x-circle" | "clock" | "dot-circle" | "eye" | "comment" | "list" | "tree" | "diff" | "trash" | "more" | "ready" | "merge" | "arrow-up" | "arrow-down" | "rebase" | "pencil" | "linear" | "cloud-up" | "pr-close", string> = {
   // Lucide wand-sparkles.
   wand: "m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72 M14 7l3 3 M5 6v4 M19 14v4 M10 2v2 M7 8H3 M21 16h-4 M11 3H9",
   check: "M20 6 9 17l-5-5",
@@ -434,6 +438,7 @@ const PATHS: Record<Icon | "wand" | "check" | "loader" | "sparkles" | "alert" | 
   alert: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3 M12 9v4 M12 17h.01",
   files: "M20 7h-3a2 2 0 0 1-2-2V2 M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8",
   "chevron-right": "m9 18 6-6-6-6",
+  "pr-close": "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 9v12 M18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M18 11v4 M15 3l6 6 M21 3l-6 6",
   pr: "M18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M13 6h3a2 2 0 0 1 2 2v7 M6 9v12",
   trash: "M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6",
   more: "M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
@@ -919,7 +924,7 @@ function callout(text: string, title?: string, danger = false) {
 // Successes clear after 12 seconds; failures stay until the next action or a dismiss click.
 // noticeFor: the workspace the notice is about; switching to another workspace clears it.
 let notice = "", noticeTone: "success" | "danger" = "success", noticeTerminal = "", noticeFor = "", noticeTimer: ReturnType<typeof setTimeout> | undefined;
-let menuOpen = false, confirmDelete = false, confirmAbort = false, mergeMenuOpen = false, confirmMerge = false, merging = false;
+let menuOpen = false, confirmDelete = false, confirmAbort = false, mergeMenuOpen = false, confirmMerge = false, confirmClose = false, merging = false;
 let mergeMethod: MergeMethod = "merge";
 void orca.storage.get("mergeMethod").then(v => { if (v === "merge" || v === "squash" || v === "rebase") { mergeMethod = v; render(true); } }).catch(() => undefined);
 const MERGE_LABELS: Record<MergeMethod, string> = { merge: "Create merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
@@ -984,6 +989,15 @@ async function markReady(pr: number) {
   launching.delete("ready");
   await done; void pollActivity();
   render(true);
+}
+async function closePr(pr: number) {
+  const t = data.target;
+  if (!t || launching.has("close")) return;
+  launching.add("close"); render(true);
+  try { const r = await orca.plugin.request("closePr", { target: t, pr }, { timeoutMs: 90000 }); showNotice(r.ok ? "success" : "danger", r.summary); void refresh(true, true); }
+  catch (e) { showNotice("danger", "Couldn't close #" + pr + ": " + reason(e)); }
+  launching.delete("close"); confirmClose = false;
+  void pollActivity(); render(true);
 }
 // Plugin request errors arrive as "Error: ..." text, sometimes nested; keep the readable message.
 const reason = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^(Error:\s*)+/, "").trim() || "unknown error";
@@ -1151,7 +1165,12 @@ function prCard(s: Snapshot) {
   // Merge: a split button like the PR tab's, with the method remembered. Runs gh pr merge directly after a
   // confirmation; never handed to an agent.
   else if (p.state === "OPEN") {
-    if (confirmMerge) actions.append(el("div", { class: "confirm" },
+    if (confirmClose) actions.append(el("div", { class: "confirm" },
+      "Close #" + p.number + " without merging? The branch and its commits stay; you can reopen it on GitHub.",
+      el("div", { class: "row2" },
+        wide("ghost", "Cancel", null, () => { confirmClose = false; render(true); }),
+        (() => { const b = wide("danger", launching.has("close") ? "Closing…" : "Close PR", "pr-close", () => void closePr(p.number)); b.disabled = launching.has("close"); return b; })())));
+    else if (confirmMerge) actions.append(el("div", { class: "confirm" },
       "Merge #" + p.number + " into its base " + MERGE_CONFIRM[mergeMethod] + "? " + (mergeCaution(p) ? mergeCaution(p)!.reason + ". " : "") + (gapCount(s) ? gapText(localGap(s.changes)) + " in this worktree won't be merged. " : "") + "This runs gh pr merge with your GitHub account. If new commits were pushed since this card loaded, GitHub refuses.",
       el("div", { class: "row2" },
         wide("ghost", "Cancel", null, () => { confirmMerge = false; render(true); }),
@@ -1169,15 +1188,16 @@ function prCard(s: Snapshot) {
       else if (caution) mainBtn.title = caution.reason;
       const split = el("div", { class: "split menu-wrap" + (caution ? " caution" : "") }, mainBtn, caret);
       if (mergeMenuOpen) {
+        // Like Orca's PR tab: each method with the merge icon, a divider, then Close PR in red.
         const list = el("div", { class: "menu", role: "menu" });
         for (const m of ["merge", "squash", "rebase"] as MergeMethod[]) {
-          const b = el("button", { role: "menuitemradio", "aria-checked": String(m === mergeMethod) }, el("span", { class: "tick" }, m === mergeMethod ? "✓" : ""), MERGE_LABELS[m]);
+          const b = el("button", { role: "menuitemradio", "aria-checked": String(m === mergeMethod), class: "m-item" }, icon("merge", 14), MERGE_LABELS[m]);
           b.addEventListener("click", () => { mergeMethod = m; mergeMenuOpen = false; void orca.storage.set("mergeMethod", m).catch(() => undefined); render(true); });
           list.append(b);
         }
-        const gh = el("button", {}, el("span", { class: "tick" }), "Open on GitHub");
-        gh.addEventListener("click", () => { mergeMenuOpen = false; openPr(); render(true); });
-        list.append(gh);
+        const close = el("button", { role: "menuitem", class: "m-item t-del" }, icon("pr-close", 14), "Close PR");
+        close.addEventListener("click", () => { mergeMenuOpen = false; confirmClose = true; render(true); });
+        list.append(el("div", { class: "m-sep", role: "separator" }), close);
         split.append(list);
       }
       actions.append(split);
@@ -1621,7 +1641,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, confirmClose, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
