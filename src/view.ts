@@ -94,7 +94,7 @@ export function ago(at: number, now = Date.now()) {
 
 // Empty views, worded like Orca's own: a short title, one plain sentence, and an action only when the panel can do it.
 export type EmptyAction = "refresh" | "link-pr" | "publish" | "create-pr" | "create-pr-auto";
-// auto: a quiet "Auto" choice beside the main action (your agent does it).
+// auto: when set, the agent-driven create leads a split button and action moves into its menu (with a draft variant).
 export type Empty = { title: string; body: string; icon?: "pr"; action?: { label: string; does: EmptyAction }; auto?: { label: string; does: EmptyAction }; secondary?: { label: string; does: EmptyAction }; detail?: string };
 
 export function workspaceEmpty(problem: TargetProblem | undefined, detail?: string): Empty {
@@ -129,7 +129,7 @@ export function prEmpty(s: Snapshot): Empty | null {
     // Every no-PR state is titled "No pull request" with the PR icon, so the section reads as the PR area; the body
     // says exactly what's in the way, with counts, so it never reads as stale.
     const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
-    const create = { action: { label: "Create PR", does: "create-pr" as const }, auto: { label: "Auto", does: "create-pr-auto" as const }, secondary: { label: "Link a pull request", does: "link-pr" as const } };
+    const create = { action: { label: "Create PR", does: "create-pr" as const }, auto: { label: "Auto create", does: "create-pr-auto" as const } };
     const base = (c?.base || "").replace(/^origin\//, "") || "the base branch";
     const dirty = new Set((c?.files || []).filter(f => f.group !== "Committed").map(f => f.path)).size;
     // Only a branch that isn't on GitHub blocks Create PR. Uncommitted files and unpushed commits are noted, since the

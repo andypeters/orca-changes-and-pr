@@ -113,6 +113,9 @@ svg { flex: none; display: block; }
 .empty.compact .e-actions { flex: none; gap: 8px; margin: 0; }
 .empty.compact .e-action { height: 24px; margin: 0; padding: 0 7px; border-radius: 5px; background: var(--orca-accent); color: var(--orca-foreground); font-size: 12px; }
 .empty.compact .e-auto, .empty.compact .e-link { font-size: 12px; }
+.prcard .empty.compact { padding: 16px 10px 16px 14px; min-height: 56px; }
+.create-split .main { padding: 0 9px; }
+.create-split .main.busy:disabled { color: var(--orca-foreground); }
 
 .preview { margin: 8px 10px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 6px); overflow: hidden; }
 .preview-head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-bottom: 1px solid var(--orca-border); background: var(--orca-card); }
@@ -397,6 +400,13 @@ img.cm-av { object-fit: cover; background: none; }
 .empty .e-link:disabled { opacity: 0.4; cursor: default; text-decoration-color: currentColor; }
 /* No checks: Orca's PR tab block, an 80px section with muted text centred in it, aligned just inside the PR icon. */
 .checks-empty.compact { height: 36px; }
+.ck-sum.ck-empty { cursor: default; }
+.ck-sum.ck-empty:hover { background: none; }
+.ck-sum.ck-empty .chev { visibility: hidden; }
+.ck-explain { padding: 8px 12px 10px 33px; border-bottom: 1px solid var(--orca-border); font-size: 12px; line-height: 1.5; color: var(--orca-muted-foreground); }
+.ck-sum .ck-status { margin-left: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-sum .ck-link { margin-left: auto; flex: none; }
+.ck-sum .ck-note + .ck-link { margin-left: 4px; }
 .checks-empty { display: flex; align-items: center; height: 36px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--orca-border); font-size: 12px; color: var(--orca-muted-foreground); }
 .ck-sum .ck-note { margin-left: auto; padding-left: 8px; font-family: var(--orca-font-mono, ui-monospace, monospace); font-size: 10.5px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Commits list rows: graph, message, then push/pull mark, age and short SHA on the right. */
@@ -564,7 +574,12 @@ async function refresh(pr: boolean, force = false) {
     const result = await orca.plugin.request("snapshot", { pr, force }, { timeoutMs: 120000 });
     if (g !== generation) return;
     if (data.target?.id !== result.target?.id) { selected = null; preview = null; ++patchGeneration; }
-    data = { ...data, ...result };
+    // The worker clears fields (prError once a PR is found, pr once it's gone) by leaving them out, and JSON drops
+    // them, so a plain spread would keep the old values. Reset the fields this kind of snapshot owns first.
+    const owned = pr ? ["pr", "prError", "runs", "runsSha", "runsBranch", "runsError"] as const : ["changes", "gitError"] as const;
+    const base: Snapshot = { ...data };
+    if (data.target?.id === result.target?.id) for (const k of owned) delete base[k];
+    data = { ...base, ...result };
     if (data.target) remember(snapCache, data.target.id, data);
     endShell();
     if (errorFromRefresh) { error = ""; errorFromRefresh = false; }
@@ -877,9 +892,24 @@ function emptyView(e: Empty, cls = "") {
     const row = el("div", { class: "e-actions" });
     // While Auto works, every choice here is disabled and Auto shows a spinner.
     const busy = Boolean(e.auto) && autoPrBusy();
-    if (e.action) { const a = e.action; const b = el("button", { class: "e-action" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
-    if (e.auto) { const a = e.auto; const b = el("button", { class: "e-auto" + (busy ? " busy" : ""), title: busy ? (AGENT_NAMES[agentSetting] || agentSetting) + " is creating the pull request; follow it in the activity footer" : (AGENT_NAMES[agentSetting] || agentSetting) + " writes the title and description and opens the pull request" }, busy ? icon("loader", 13, "spin") : icon("sparkles", 13), a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
-    if (e.secondary) { const a = e.secondary; const b = el("button", { class: "e-link" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
+    if (e.auto && e.action) {
+      // Split button: Auto create leads; the caret offers the form, as a ready or draft PR.
+      const a = e.auto, agent = AGENT_NAMES[agentSetting] || agentSetting;
+      const main = el("button", { class: "main" + (busy ? " busy" : ""), title: busy ? agent + " is creating the pull request; follow it in the activity footer" : agent + " writes the title and description and opens the pull request" }, busy ? icon("loader", 13, "spin") : icon("sparkles", 13), a.label);
+      main.disabled = busy; main.addEventListener("click", () => doAction(a.does));
+      const caret = el("button", { class: "caret", title: "More ways to create", "aria-haspopup": "menu" }, icon("down", 13));
+      caret.disabled = busy; caret.addEventListener("click", () => { createMenuOpen = !createMenuOpen; render(true); });
+      const wrap = el("div", { class: "sync-split create-split menu-wrap" }, main, caret);
+      if (createMenuOpen && !busy) {
+        const item = (label: string, draft: boolean) => { const b = el("button", {}, label); b.addEventListener("click", () => { createMenuOpen = false; prDraft.checked = draft; prDraft.dispatchEvent(new Event("change")); openPrForm(); }); return b; };
+        const link = el("button", {}, "Link a pull request"); link.addEventListener("click", () => { createMenuOpen = false; doAction("link-pr"); render(true); });
+        wrap.append(el("div", { class: "menu", role: "menu" }, item("Create PR", false), item("Create draft PR", true), link));
+      }
+      row.append(wrap);
+    } else {
+      if (e.action) { const a = e.action; const b = el("button", { class: "e-action" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
+      if (e.secondary) { const a = e.secondary; const b = el("button", { class: "e-link" }, a.label); b.disabled = busy; b.addEventListener("click", () => doAction(a.does)); row.append(b); }
+    }
     box.append(row);
   }
   return box;
@@ -1065,13 +1095,13 @@ prSubmit.addEventListener("click", async () => {
 document.addEventListener("click", e => {
   const inside = (sel: string) => e.target instanceof Element && e.target.closest(sel);
   let changed = false;
-  if ((menuOpen || mergeMenuOpen || syncMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; changed = true; }
+  if ((menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen) && !inside(".menu-wrap")) { menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; changed = true; }
   // The sync button opens the delete confirmation, so only clicks outside both dismiss it.
   if (confirmDelete && !inside(".delete-confirm") && !inside(".sync-split")) { confirmDelete = false; changed = true; }
   if (confirmAbort && !inside(".abort-confirm") && !inside(".sync-split")) { confirmAbort = false; changed = true; }
   if (changed) render(true);
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; render(true); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && (confirmDelete || confirmAbort || menuOpen || mergeMenuOpen || syncMenuOpen || createMenuOpen)) { confirmDelete = false; confirmAbort = false; menuOpen = false; mergeMenuOpen = false; syncMenuOpen = false; createMenuOpen = false; render(true); } });
 function toneIcon(tone: string) { return tone === "success" ? "check-circle" : tone === "danger" ? "x-circle" : tone === "warning" ? "clock" : "dot-circle"; }
 function wide(cls: string, label: string, iconName: keyof typeof PATHS | null, onClick: () => void) {
   const b = el("button", { class: "wide " + cls }, iconName ? icon(iconName, 13) : null, label);
@@ -1316,13 +1346,32 @@ function commitsSection(title: string, commits: Commit[], kind: "local" | "remot
   return wrap;
 }
 // Stock empty block for checks, measured from Orca's PR tab: an 80px section, muted text centred vertically.
-function checksEmpty(text: string, title = "", compact = false) { return el("div", { class: "checks-empty" + (compact ? " compact" : ""), role: "status", title }, text); }
+// Shaped like the other collapsible Remote sections (chevron, CHECKS, a muted status), but with nothing to expand.
+function checksEmpty(text: string, title = "", _compact = false): Node[] {
+  const open = Boolean(title) && (checksExpanded ?? false);
+  const line = el("div", { class: "ck-sum" + (open ? " open" : "") + (title ? "" : " ck-empty"), role: title ? "button" : "status", tabindex: title ? "0" : "-1", "aria-expanded": String(open) },
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), el("span", { class: "ck-status" }, text), actionsLink());
+  if (!title) return [line];
+  const toggle = () => { checksExpanded = !open; saveSections(); render(true); };
+  line.addEventListener("click", toggle);
+  line.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  return open ? [line, el("div", { class: "ck-explain" }, title)] : [line];
+}
+// Opens the repository's GitHub Actions tab, like the Comments and Remote commits header links.
+function actionsLink() {
+  const repo = data.changes?.repoUrl;
+  if (!repo) return null;
+  const b = iconButton("open", "Open GitHub Actions", () => void orca.shell?.openExternal(repo + "/actions"), false, 13);
+  b.classList.add("ck-link");
+  b.addEventListener("click", e => e.stopPropagation());
+  return b;
+}
 // The checks list, like the PR tab's: a summary line that folds the rows, failing first. Used for PR checks and, with
 // no PR, for the branch's own GitHub Actions runs.
 function checksList(t: Target, checks: Check[], note = ""): Node[] {
   const summary = checkSummary({ statusCheckRollup: checks } as PullRequest), checksOpen = checksExpanded ?? true;
   const line = el("div", { class: "ck-sum" + (checksOpen ? " open" : ""), role: "button", tabindex: "0", "aria-expanded": String(checksOpen) },
-    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), icon(toneIcon(summary.tone), 13, "st t-" + summary.tone), el("span", {}, summary.text), note ? el("span", { class: "ck-note" }, note) : null);
+    icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Checks"), icon(toneIcon(summary.tone), 13, "st t-" + summary.tone), el("span", {}, summary.text), note ? el("span", { class: "ck-note" }, note) : null, actionsLink());
   const toggle = () => { checksExpanded = !checksOpen; saveSections(); render(true); };
   line.addEventListener("click", toggle);
   line.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
@@ -1435,19 +1484,19 @@ function remoteView(s: Snapshot, t: Target): Node[] {
   else if (c?.conflictError) out.push(callout(c.conflictError, "Couldn't check for conflicts with " + (c.base || "the base branch")));
   if (!p && !s.prError) { out.push(...checksSkeleton()); return out; }
   if (!p) {
-    if (s.prError && !/no pull requests found/i.test(s.prError)) out.push(checksEmpty("Checks unavailable", s.prError));
-    else if (s.runsError) out.push(checksEmpty("Checks unavailable", s.runsError));
-    else if (c && !c.upstream) out.push(checksEmpty("No checks yet", "This branch isn't on GitHub, so no workflows have run"));
+    if (s.prError && !/no pull requests found/i.test(s.prError)) out.push(...checksEmpty("Unavailable", s.prError));
+    else if (s.runsError) out.push(...checksEmpty("Unavailable", s.runsError));
+    else if (c && !c.upstream) out.push(...checksEmpty("None yet", "This branch isn't on GitHub yet, so no GitHub Actions have run. Publish it to run the repository's workflows."));
     else if (s.runs?.length) out.push(...checksList(t, s.runs, (s.runsSha ? s.runsSha.slice(0, 7) : "") + (s.runsBranch ? " on " + s.runsBranch : "")));
-    else if (s.runs) out.push(checksEmpty("No checks configured", "No GitHub Actions runs for this branch", true));
-    else out.push(checksEmpty("Checking GitHub Actions…"));
+    else if (s.runs) out.push(...checksEmpty("None", "No GitHub Actions have run on this branch's latest pushed commit. Workflows show up here once the repository has one that runs on push, or once a pull request is open.", true));
+    else out.push(...checksEmpty("Checking…"));
     out.push(...remoteCommits(c));
     return out;
   }
   const failing = failingChecks(p);
   if (failing.length && p.state === "OPEN") out.push(alertRow("x-circle", "t-danger", failing.length + " check" + (failing.length === 1 ? "" : "s") + " failing", "Ask your agent to find the cause and fix it.", "Fix", "fix-checks", "fix the failing checks on #" + p.number, p.number));
   if (p.statusCheckRollup.length) out.push(...checksList(t, p.statusCheckRollup));
-  else out.push(checksEmpty("No checks configured", "", true));
+  else out.push(...checksEmpty("None", "This pull request has no checks. The repository has no GitHub Actions workflows or status checks that run on pull requests.", true));
   out.push(...commentsSection(p));
   out.push(...remoteCommits(c));
   return out;
@@ -1463,7 +1512,7 @@ function remoteCommits(c: Snapshot["changes"]): Node[] {
 
 // Sync bar: Publish Branch, Push, Pull, merge or rebase onto the base, each handed to the agent. The main button is whichever fits
 // the branch's state; the menu lists all four and greys out the ones with nothing to do, with the reason as a tooltip.
-let syncMenuOpen = false;
+let syncMenuOpen = false, createMenuOpen = false;
 // "resolve" merges the base and has the agent resolve the conflicts (offered only when merging would conflict);
 // "finish" resolves the conflicts of a merge, rebase, cherry-pick or revert that already stopped on them.
 // Merging the base would conflict (the notice Remote shows), only when it's about this branch's base and no
@@ -1574,7 +1623,7 @@ function render(force = false) {
   if (notice.startsWith("Stopped on conflicts") && c && !c.operation && !c.files.some(f => f.status === "Conflict")) notice = "";
   const files = (c?.files || []).filter(x => filter === "all" || (filter === "committed") === (x.group === "Committed"));
   const grace = s.problem === "unresolved" && Date.now() - settledAt < GRACE_MS;
-  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
+  const signature = JSON.stringify([autoPrBusy(), commitBusy(), commentsOpen, commentFilter, tab, [...expandedChecks], [...steps], [...launching], linearWorkspace, grace, syncMenuOpen, createMenuOpen, mergeMethod, mergeMenuOpen, confirmMerge, merging, notice, noticeTone, noticeTerminal, menuOpen, confirmDelete, confirmAbort, prFormOpen, opened, viewMode, s.target?.id, s.error, s.problem, s.gitError, s.prError, s.pr && { ...s.pr, at: 0 }, c && { ...c, at: 0 }, selected && fileKey(selected), preview, error, filter]);
   if (!force && signature === lastRendered) return;
   lastRendered = signature;
   total.textContent = t && c ? String(files.length) : "";
