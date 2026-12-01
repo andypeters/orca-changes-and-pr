@@ -409,7 +409,7 @@ img.cm-av { object-fit: cover; background: none; }
 .checks-empty { display: flex; align-items: center; height: 36px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--orca-border); font-size: 12px; color: var(--orca-muted-foreground); }
 .ck-sum .ck-note { margin-left: auto; padding-left: 8px; font-family: var(--orca-font-mono, ui-monospace, monospace); font-size: 10.5px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Commits list rows: graph, message, then push/pull mark, age and short SHA on the right. */
-.c-row { display: flex; align-items: center; height: 24px; padding: 0 12px 0 7px; font-size: 12.5px; user-select: none; }
+.c-row { display: flex; align-items: center; height: 24px; padding: 0 12px 0 21px; font-size: 12.5px; user-select: none; }
 .c-row.link { cursor: pointer; }
 .c-more { display: block; height: 26px; padding: 0 12px 0 31px; font-size: 12px; color: var(--orca-muted-foreground); }
 .c-more:hover { color: var(--orca-foreground); }
