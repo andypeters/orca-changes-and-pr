@@ -411,7 +411,7 @@ img.cm-av { object-fit: cover; background: none; }
 .ck-sum.ck-empty .chev { visibility: hidden; }
 .desc-body { margin: 0; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
 .desc-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px 33px; border-bottom: 1px solid var(--orca-border); }
-.desc-edit textarea { min-height: 140px; resize: vertical; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--orca-input); background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); color: var(--orca-foreground); font: inherit; font-size: 12.5px; line-height: 1.5; }
+.desc-edit textarea { min-height: 60px; max-height: 480px; overflow-y: auto; resize: none; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--orca-input); background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); color: var(--orca-foreground); font: inherit; font-size: 12.5px; line-height: 1.5; }
 .desc-edit textarea:focus { outline: 1px solid var(--orca-ring); }
 .desc-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .desc-actions button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; }
@@ -419,7 +419,8 @@ img.cm-av { object-fit: cover; background: none; }
 .desc-actions .save:disabled { opacity: 0.5; }
 .desc-actions .cancel { color: var(--orca-muted-foreground); }
 .desc-actions .cancel:hover { color: var(--orca-foreground); }
-.ck-sum.t-line .rename-btn { margin-left: 6px; }
+.desc-head .rename-btn { opacity: 0; width: 20px; height: 20px; flex: none; margin-left: 6px; }
+.desc-head:hover .rename-btn, .desc-head:focus-within .rename-btn { opacity: 1; }
 .ck-explain { padding: 8px 12px 10px 33px; border-bottom: 1px solid var(--orca-border); font-size: 12px; line-height: 1.5; color: var(--orca-muted-foreground); }
 .ck-sum .ck-status { margin-left: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ck-sum .ck-link { margin-left: auto; flex: none; }
@@ -1451,13 +1452,16 @@ function checksList(t: Target, checks: Check[], note = ""): Node[] {
 // with a body, oldest first. Bodies are drawn from a small Markdown subset as DOM text, never as HTML.
 // The PR's description under Checks, collapsed by default; the header reads None when there isn't one. On an open
 // PR a hover pencil edits it in a textarea (built once so typing survives refreshes); Save runs gh pr edit --body.
-let editingDescription = false;
+let editingDescription = false, descHeight = 0;
+// Starts at the height the rendered description had, then grows with the text (capped by CSS).
+function fitDesc() { descInput.style.height = "auto"; descInput.style.height = Math.max(descInput.scrollHeight + 2, descHeight - 20) + "px"; }
 const descInput = el("textarea", { maxlength: "20000", "aria-label": "Pull request description", placeholder: "Description" });
 const descSave = el("button", { class: "save" }, "Save");
 const descCancel = el("button", { class: "cancel" }, "Cancel");
 descCancel.addEventListener("click", () => { editingDescription = false; render(true); });
 descInput.addEventListener("keydown", e => { if (e.key === "Escape") { editingDescription = false; render(true); } if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void saveDescription(); });
 descSave.addEventListener("click", () => void saveDescription());
+descInput.addEventListener("input", fitDesc);
 async function saveDescription() {
   const t = data.target, p = data.pr, body = descInput.value.trim();
   if (!t || !p || body === (p.description || "").trim()) { editingDescription = false; render(true); return; }
@@ -1473,10 +1477,10 @@ function descriptionSection(p: PullRequest): Node[] {
   const text = (p.description || "").trim();
   const editable = p.state === "OPEN";
   const open = editingDescription || (Boolean(text) && descriptionOpen);
-  const head = el("div", { class: "ck-sum t-line" + (open ? " open" : "") + (text || editingDescription ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
+  const head = el("div", { class: "ck-sum desc-head" + (open ? " open" : "") + (text || editingDescription ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
     icon("chevron", 14, "chev"), el("span", { class: "sec-title" }, "Description"), text || editingDescription ? null : el("span", { class: "ck-status" }, "None"));
   if (editable && !editingDescription) {
-    const b = iconButton("pencil", text ? "Edit the description" : "Add a description", () => { descInput.value = text; editingDescription = true; render(true); descInput.focus(); }, false, 12);
+    const b = iconButton("pencil", text ? "Edit the description" : "Add a description", () => { descHeight = (document.querySelector(".desc-body") as HTMLElement | null)?.offsetHeight || 0; descInput.value = text; editingDescription = true; render(true); fitDesc(); descInput.focus(); }, false, 12);
     b.classList.add("rename-btn"); b.addEventListener("click", e => e.stopPropagation()); head.append(b);
   }
   head.append((() => { const b = iconButton("open", "Open on GitHub", () => void orca.shell?.openExternal(p.url), false, 13); b.classList.add("ck-link"); b.addEventListener("click", e => e.stopPropagation()); return b; })());
