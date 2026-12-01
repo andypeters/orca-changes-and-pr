@@ -148,7 +148,7 @@ test("names what stands between a published branch and a pull request", () => {
   const unpushed = prEmpty({ target, changes: { ...c, upstreamAhead: 2 }, prError: none })!;
   assert.equal(unpushed.body, "topic is on GitHub. 2 unpushed commits aren't included until pushed."); assert.equal(unpushed.action?.does, "create-pr"); assert.equal(unpushed.auto?.does, "create-pr-auto");
   const ready = prEmpty({ target, changes: c, prError: none })!;
-  assert.equal(ready.action?.does, "create-pr"); assert.equal(ready.auto?.does, "create-pr-auto");
+  assert.equal(ready.action?.does, "create-pr"); assert.equal(ready.auto?.does, "create-pr-auto"); assert.equal(ready.auto?.label, "Auto create"); assert.equal(ready.secondary, undefined);
   const empty = prEmpty({ target, changes: { ...c, ahead: 0 }, prError: none })!;
   assert.match(empty.body, /no commits that main doesn't have/); assert.equal(empty.action, undefined);
 });

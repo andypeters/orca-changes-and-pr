@@ -820,7 +820,7 @@ function sectionHead(title: string, num: string, onToggle: () => void, open: boo
 function toggleSection(title: string) { if (!closedSections.delete(title)) closedSections.add(title); saveSections(); render(true); }
 
 function fileRow(t: Target, section: string, row: Row) {
-  const pad = String(8 + row.depth * 14 + (row.type === "file" ? 14 : 0)) + "px";
+  const pad = String(12 + row.depth * 12 + (row.type === "file" ? 12 : 0)) + "px";
   if (row.type === "dir") {
     const node = el("div", { class: "row dir" + (row.open ? "" : " closed"), role: "treeitem", tabindex: "0", "aria-expanded": String(row.open), style: "padding-left:" + pad },
       icon("chevron", 14, "chev"), icon(row.open ? "folder-open" : "folder", 15, "folder-icon"), el("span", { class: "name" }, row.name.slice(0, 500)),
