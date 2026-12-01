@@ -32,6 +32,8 @@ svg { flex: none; display: block; }
 .t-line .rename-btn, .t-line .auto-btn { opacity: 0; width: 20px; height: 20px; flex: none; }
 .t-line:hover .auto-btn, .t-line:focus-within .auto-btn { opacity: 1; }
 .t-line:hover .rename-btn, .t-line:focus-within .rename-btn { opacity: 1; }
+.title-ref { color: var(--orca-foreground); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; cursor: pointer; }
+.title-ref:hover { text-decoration-color: currentColor; }
 .prcard-title.t-line { display: flex; align-items: flex-start; gap: 4px; }
 .prcard-title.t-line .rename-btn { margin-top: -1px; }
 .rename-form { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -1016,12 +1018,31 @@ const titleInput = el("input", { type: "text", maxlength: "256", "aria-label": "
 const titleSave = el("button", { class: "save" }, "Save");
 function prTitleView(p: PullRequest) {
   if (editingTitle) return el("div", { class: "rename-form pr-title-form" }, titleInput, titleSave);
-  const box = el("div", { class: "prcard-title t-line" }, el("span", {}, p.title.slice(0, 1000)));
+  const box = el("div", { class: "prcard-title t-line" }, el("span", {}, ...linkedTitle(p)));
   if (p.state === "OPEN") {
     const b = iconButton("pencil", "Edit the pull request title", () => { titleInput.value = p.title; editingTitle = true; render(true); titleInput.focus(); titleInput.select(); }, false, 12);
     b.classList.add("rename-btn"); box.append(b);
   }
   return box;
+}
+// The PR title with its Linear keys and #N issue references as links, using the same URLs as the header badges.
+function linkedTitle(p: PullRequest): Node[] {
+  const title = p.title.slice(0, 1000);
+  const urls = new Map(issueBadges("", p, linearWorkspace).filter(b => b.url).map(b => [b.label, b.url!]));
+  const out: Node[] = [];
+  let last = 0;
+  for (const m of title.matchAll(/\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b|#\d{1,7}\b/g)) {
+    const url = urls.get(m[0]);
+    if (!url || m.index === undefined) continue;
+    out.push(document.createTextNode(title.slice(last, m.index)));
+    const a = el("span", { class: "title-ref", role: "link", tabindex: "0", title: "Open " + m[0] }, m[0]);
+    a.addEventListener("click", () => void orca.shell?.openExternal(url));
+    a.addEventListener("keydown", e => { if (e.key === "Enter") void orca.shell?.openExternal(url); });
+    out.push(a);
+    last = m.index + m[0].length;
+  }
+  out.push(document.createTextNode(title.slice(last)));
+  return out;
 }
 async function saveTitle() {
   const t = data.target, p = data.pr, title = titleInput.value.replace(/\s+/g, " ").trim();
