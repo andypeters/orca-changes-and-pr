@@ -45,7 +45,8 @@ svg { flex: none; display: block; }
 .pr-title-form input { font-weight: 400; font-size: 12.5px; }
 /* Branch icon: neutral for now; reserved for a branch or worktree status colour later. */
 .branch-status { opacity: 0.85; margin: 0 1px; }
-.pr-chip { flex: none; margin-left: auto; margin-right: -6px; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); cursor: pointer; }
+.t-line > .t-sub { flex: 1; min-width: 0; }
+.pr-chip { flex: none; margin-left: 12px; margin-right: -6px; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); cursor: pointer; }
 .pr-chip:hover { background: var(--orca-accent); }
 .pr-chip .num { color: color-mix(in srgb, var(--orca-foreground) 80%, transparent); }
 .pr-chip:hover .num { color: var(--orca-foreground); }
