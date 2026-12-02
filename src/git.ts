@@ -36,6 +36,22 @@ export async function prBranch(cwd: string): Promise<string> {
   return t && t.remoteBranch !== t.branch ? t.remoteBranch : "";
 }
 
+// What the write actions check before they run, read together so a remote host answers in one round trip.
+// dirty: tracked changes only (what blocks a merge or rebase); dirtyAll: untracked files count too.
+export type Facts = { branch: string; upstream: string; tracking: Awaited<ReturnType<typeof tracking>>; operation?: Operation; dirty: boolean; dirtyAll: boolean; head: string };
+export async function facts(cwd: string): Promise<Facts> {
+  const [branch, upstream, track, op, dirty, dirtyAll, head] = await Promise.all([
+    git(cwd, ["branch", "--show-current"]).then(s => s.trim()),
+    git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).then(s => s.trim(), () => ""),
+    tracking(cwd).catch(() => null),
+    operation(cwd).catch(() => undefined),
+    git(cwd, ["status", "--porcelain", "--untracked-files=no"]).then(s => !!s.trim()),
+    git(cwd, ["status", "--porcelain", "--untracked-files=normal"]).then(s => !!s.trim()),
+    git(cwd, ["rev-parse", "HEAD"]).then(s => s.trim(), () => "")
+  ]);
+  return { branch, upstream, tracking: track, ...(op ? { operation: op } : {}), dirty, dirtyAll, head };
+}
+
 // Files that would conflict if `base` were merged into HEAD, from git merge-tree (Git 2.38+). merge-tree writes the
 // merged tree's objects, so they go to a throwaway object directory with the repository's objects as an alternate;
 // the repository itself is never written to. Cached by both commits, since the answer can't change until one moves.

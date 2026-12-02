@@ -159,11 +159,10 @@ test("names what stands between a published branch and a pull request", () => {
   assert.match(empty.body, /no commits that main doesn't have/); assert.equal(empty.action, undefined);
 });
 
-test("a remote branch without a PR offers a link without a write action", () => {
+test("a remote branch without a PR offers the same create action as a local one", () => {
   const remote = { ...target, hostId: "runtime:paired", address: { environment: "paired", worktree: "identity:remote" } };
   const empty = prEmpty({ target: remote, changes: baseChanges, prError: "no pull requests found" })!;
-  assert.equal(empty.action?.does, "link-pr");
-  assert.equal(empty.auto, undefined);
+  assert.equal(empty.action?.does, prEmpty({ target, changes: baseChanges, prError: "no pull requests found" })!.action?.does);
 });
 
 test("graph keeps a straight lane for linear history and branches out for merges", () => {

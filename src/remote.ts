@@ -13,13 +13,16 @@ type Worktree = {
 };
 type Request = { kind: "changes" } | { kind: "pr"; override: string } |
   { kind: "patch"; file: FileChange } | { kind: "open"; file: FileChange } |
-  { kind: "steps"; url: string };
+  { kind: "steps"; url: string } |
+  { kind: "facts" } | { kind: "run"; bin: "git" | "gh"; args: string[]; timeout: number };
 type Results = {
   changes: Changes;
   pr: Awaited<ReturnType<typeof import("./github").readPullRequest>>;
   patch: { text: string; truncated: boolean };
   open: true;
   steps: Step[];
+  facts: import("./git").Facts;
+  run: { code: number; stdout: string; stderr: string };
 };
 
 const cli = () => process.env.ORCA_CLI_COMMAND || (process.env.ORCA_DEV_REPO_ROOT ? "orca-dev" :
@@ -54,7 +57,7 @@ export async function remoteTarget(id: string, host?: string, path?: string): Pr
   return found.length === 1 ? found[0] : null;
 }
 
-// Load the same read functions on the execution host using Node's built-in modules.
+// Load the same Git and GitHub functions on the execution host using Node's built-in modules.
 // A compressed, ASCII-only request and numbered output rows survive the terminal transport.
 const moduleUrl = (source: string) => "data:text/javascript;base64," + Buffer.from(source).toString("base64");
 let sources: Promise<string[]> | undefined;
@@ -88,6 +91,13 @@ async function remoteProgram() {
             result = true;
           } else result = await git.patch(path, file);
         }
+        if (request.kind === "facts") result = await git.facts(path);
+        // Write actions: only git and gh, run with the same environment as on this Mac (never prompts).
+        if (request.kind === "run") {
+          if (request.bin !== "git" && request.bin !== "gh") throw new Error("Only git and gh can run remotely");
+          const r = await git.run(request.bin, request.args, path, { timeout: request.timeout, cap: 1048576 });
+          result = { code: r.code, stdout: r.stdout.slice(-60000), stderr: r.stderr.slice(-60000) };
+        }
         if (request.kind === "pr" || request.kind === "steps") {
           const gh = await import(${JSON.stringify(ghUrl)});
           result = request.kind === "steps" ? await gh.jobSteps(path, request.url) :
@@ -120,7 +130,7 @@ export async function readRemote<K extends Request["kind"]>(target: Target, requ
     ["terminal", "create", "--worktree", address.worktree, "--title", "Changes and PR read",
       "--command", "node -e '" + bootstrap + "' '" + encoded + "'"]);
   try {
-    const deadline = Date.now() + 45000;
+    const deadline = Date.now() + ("timeout" in request ? Number(request.timeout) + 30000 : 45000);
     let cursor: number | null = 0;
     let payload = "";
     while (Date.now() < deadline) {

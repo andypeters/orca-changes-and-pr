@@ -804,7 +804,10 @@ renameSave.addEventListener("click", () => void saveRename());
 renameInput.addEventListener("keydown", e => { if (e.key === "Enter") void saveRename(); if (e.key === "Escape") endRename(); });
 const errorSlot = el("div");
 const tabsBar = el("div", { class: "tabs", role: "tablist", "aria-label": "Pull request sections" });
-const filterRow = el("div", { class: "filter-row" }, el("label", { class: "picker" }, pickerLabel, icon("chevron", 12, "chev"), select), total, el("div", { class: "spacer" }), viewToggle);
+// Remote workspaces are read every 30 seconds; this reads them now. Sits with the view toggle so it doesn't take a row.
+const remoteRefresh = iconButton("refresh", "Refresh remote workspace", () => { void refresh(false, true); void refresh(true, true); });
+remoteRefresh.hidden = true;
+const filterRow = el("div", { class: "filter-row" }, el("label", { class: "picker" }, pickerLabel, icon("chevron", 12, "chev"), select), total, el("div", { class: "spacer" }), remoteRefresh, viewToggle);
 const localPane = el("div", { role: "tabpanel" }, filterRow, content);
 const remoteBody = el("div");
 const remotePane = el("div", { role: "tabpanel" }, prSlot, configBox, remoteBody);
@@ -1056,7 +1059,7 @@ let editingTitle = false;
 const titleInput = el("input", { type: "text", maxlength: "256", "aria-label": "Pull request title" });
 const titleSave = el("button", { class: "save" }, "Save");
 function prTitleView(p: PullRequest) {
-  const editable = !data.target?.address && p.state === "OPEN";
+  const editable = p.state === "OPEN";
   if (editable && editingTitle) return el("div", { class: "rename-form pr-title-form" }, titleInput, titleSave);
   const box = el("div", { class: "prcard-title t-line" }, el("span", {}, p.title.slice(0, 1000)));
   if (editable) {
@@ -1247,10 +1250,10 @@ function prCard(s: Snapshot) {
       item("Refresh", () => { error = ""; void refresh(true, true); })));
   }
   const actions = el("div", { class: "prcard-actions" });
-  if (!s.target?.address && p.state === "OPEN" && p.isDraft) actions.append(wide("light", launching.has("ready") ? "Marking ready…" : "Mark ready for review", launching.has("ready") ? "refresh" : "ready", () => void markReady(p.number)));
+  if (p.state === "OPEN" && p.isDraft) actions.append(wide("light", launching.has("ready") ? "Marking ready…" : "Mark ready for review", launching.has("ready") ? "refresh" : "ready", () => void markReady(p.number)));
   // Merge: a split button like the PR tab's, with the method remembered. A click runs gh pr merge directly, with no
   // confirmation; never handed to an agent.
-  else if (!s.target?.address && p.state === "OPEN") {
+  else if (p.state === "OPEN") {
     {
       const caret = el("button", { class: "caret", "aria-label": "Choose merge method", "aria-expanded": String(mergeMenuOpen) }, icon("chevron", 14));
       caret.addEventListener("click", () => { mergeMenuOpen = !mergeMenuOpen; render(true); });
@@ -1298,7 +1301,7 @@ function prCard(s: Snapshot) {
 // button "" leaves the row as a status line, for when the sync button already offers the same action.
 function alertRow(iconName: keyof typeof PATHS, tone: string, title: string, body: string, button: string, action: AgentRequest["action"], what: string, pr?: number) {
   let b: HTMLButtonElement | null = null;
-  if (button && !data.target?.address) {
+  if (button) {
     b = el("button", { class: "agent-btn", title: "Opens your agent in a new terminal" }, icon("sparkles", 15), button);
     b.disabled = launching.has(action);
     b.addEventListener("click", () => void launch({ action, ...(pr ? { pr } : {}) }, what));
@@ -1310,7 +1313,7 @@ function conflictBlock(n: ConflictNotice, pr?: number, compact = false, button =
   if (compact) {
     const row = parts[0] as HTMLElement;
     row.classList.add("compact");
-    row.querySelector(".a-text")?.setAttribute("title", [n.title, n.body, ...(n.behind ? [n.behind + " commits behind"] : []), ...n.files, ...(button || data.target?.address ? [] : ["Merge and resolve, above, has your agent fix them"])].join("\n"));
+    row.querySelector(".a-text")?.setAttribute("title", [n.title, n.body, ...(n.behind ? [n.behind + " commits behind"] : []), ...n.files, ...(button ? [] : ["Merge and resolve, above, has your agent fix them"])].join("\n"));
     return parts;
   }
   const facts = el("div", { class: "facts" });
@@ -1518,7 +1521,7 @@ async function saveDescription() {
 }
 function descriptionSection(p: PullRequest): Node[] {
   const text = (p.description || "").trim();
-  const editable = !data.target?.address && p.state === "OPEN";
+  const editable = p.state === "OPEN";
   const editing = editable && editingDescription;
   const open = editing || (Boolean(text) && descriptionOpen);
   const head = el("div", { class: "ck-sum desc-head" + (open ? " open" : "") + (text || editing ? "" : " ck-empty"), role: text ? "button" : "status", tabindex: text ? "0" : "-1", "aria-expanded": String(open) },
@@ -1640,7 +1643,7 @@ function remoteView(s: Snapshot, t: Target): Node[] {
     return out;
   }
   const failing = failingChecks(p);
-  if (!t.address && failing.length && p.state === "OPEN") out.push(alertRow("x-circle", "t-danger", failing.length + " check" + (failing.length === 1 ? "" : "s") + " failing", "Ask your agent to find the cause and fix it.", "Fix", "fix-checks", "fix the failing checks on #" + p.number, p.number));
+  if (failing.length && p.state === "OPEN") out.push(alertRow("x-circle", "t-danger", failing.length + " check" + (failing.length === 1 ? "" : "s") + " failing", "Ask your agent to find the cause and fix it.", "Fix", "fix-checks", "fix the failing checks on #" + p.number, p.number));
   if (p.statusCheckRollup.length) out.push(...checksList(t, p.statusCheckRollup));
   else out.push(...checksEmpty("None", "This pull request has no checks. The repository has no GitHub Actions workflows or status checks that run on pull requests.", true));
   out.push(...descriptionSection(p), ...commentsSection(p));
@@ -1696,7 +1699,7 @@ function syncBar(c: Snapshot["changes"]) {
   all.push({ action: "rebase-base", label: "Rebase onto " + base, icon: "rebase", what: "rebase " + c.branch + " onto " + base, idle: wait || noBase || (c.behind ? "" : "Already up to date with " + base), hint: (predicted ? "Will stop on conflicts in " + count(predicted.files.length || 1) + ". " : "") + (published ? "Rewrites this branch's commits; pushing afterwards needs a force push, which the panel won't do." : "") });
   // Delete Workspace closes out the branch once its PR is merged; listed (greyed) before then so it's discoverable.
   const merged = data.pr?.state === "MERGED" ? data.pr : undefined;
-  all.push({ action: "delete", label: "Delete Workspace", icon: "trash", danger: true, what: "delete this workspace", idle: wait || (merged ? "" : "Available once the pull request is merged"), hint: "Removes this workspace and its worktree with Orca, once nothing is uncommitted and every commit is in the merged PR. The remote branch is kept." });
+  all.push({ action: "delete", label: "Delete Workspace", icon: "trash", danger: true, what: "delete this workspace", idle: wait || (data.target?.address ? "Delete remote workspaces from their own Orca session" : merged ? "" : "Available once the pull request is merged"), hint: "Removes this workspace and its worktree with Orca, once nothing is uncommitted and every commit is in the merged PR. The remote branch is kept." });
   const pick = (a: SyncAction["action"]) => all.find(x => x.action === a && !x.idle);
   // Diverged: commits to push and to pull at once, usually a commit amended or rebased after it was pushed. Pull would
   // merge the stale copy back in and Push would be rejected, so neither takes the main button.
@@ -1802,10 +1805,11 @@ function render(force = false) {
   wsLabel.textContent = t?.name || "Changes and PR";
   if (t && !shell) void loadProjectIcon(t);
   drawBadges(t ? c?.branch || eventBranch : "", t ? s.pr : undefined);
-  const editable = t && !t.address;
+  // Auto naming reads Orca's linked references on this Mac, so it stays local; renaming works for any workspace.
+  const editable = !!t;
   renameBtn.disabled = !editable;
   if (!editable) renameForm.hidden = true;
-  if (renameForm.hidden) { renameBtn.hidden = !editable; autoBtn.hidden = !editable; }
+  if (renameForm.hidden) { renameBtn.hidden = !editable; autoBtn.hidden = !editable || !!t?.address; }
   const bar = editable ? syncBar(c) : null;
   if (bar) syncSlot.replaceChildren(bar); else syncSlot.replaceChildren();
   syncSlot.hidden = !bar;
@@ -1829,11 +1833,8 @@ function render(force = false) {
   localPane.hidden = shown !== "local"; remotePane.hidden = shown !== "remote";
   filterRow.hidden = !t || !c;
   if (t && shown === "remote") remoteBody.replaceChildren(...remoteView(s, t));
-  noticeSlot.replaceChildren(...(notice ? [noticeView("padding: 8px 10px 0 14px")] : []),
-    ...(t?.address ? [callout("Remote workspace · read-only"), iconButton("refresh", "Refresh remote workspace", () => {
-      void refresh(false, true);
-      void refresh(true, true);
-    })] : []));
+  noticeSlot.replaceChildren(...(notice ? [noticeView("padding: 8px 10px 0 14px")] : []));
+  remoteRefresh.hidden = !t?.address;
   drawPrChip(t ? s.pr || prHint(s) : undefined);
   if (!t) parts.push(emptyView(grace ? workspaceEmpty(undefined) : workspaceEmpty(s.problem, s.error)));
   else {
