@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROUTE_GROUPS, groupOf, resolveRoutes, discoverAgents, modelLabel, withModel, MODEL_FLAG_AGENTS } from "./agents";
-import { changes, patch, safePath, git, run, prBranch, tracking, operation } from "./git";
+import { changes, patch, safePath, git, run, prBranch, facts as localFacts } from "./git";
 import { pullRequest, jobSteps, readPullRequest } from "./github";
 import { checkState, checkTone } from "./view";
 import { command } from "./git";
@@ -263,11 +263,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (top !== path) throw new TargetError("not-git", "The workspace folder is not the root of a Git worktree");
     return { id: row.id, projectId: row.projectId, hostId: row.hostId, path, name: row.name };
   }
-  async function validate(expected: Target, readOnly = false) {
+  // localOnly: the action needs files or tools on this Mac, so a remote workspace refuses it.
+  async function validate(expected: Target, localOnly = false) {
     const current = await target();
     if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error("Workspace changed; refresh and try again");
-    if (current.address && !readOnly) throw new Error("This action is available in the remote workspace’s own Orca session");
+    if (current.address && localOnly) throw new Error("This action is available in the remote workspace’s own Orca session");
     return current;
+  }
+  // Git and gh for write actions: here for a local workspace, on the owning host (through Orca) for a remote one.
+  const exec = (t: Target, bin: "git" | "gh", args: string[], timeout = 15000) =>
+    t.address ? readRemote(t, { kind: "run", bin, args, timeout }) : run(bin, args, t.path, { timeout, cap: 1048576 });
+  const facts = (t: Target) => t.address ? readRemote(t, { kind: "facts" }) : localFacts(t.path);
+  // The workspace's PR, re-read before an action so a stale click can't change another one.
+  async function currentPr<T>(t: Target, fields: string): Promise<T> {
+    const override = String(await orca.storage.get(overrideKey(t)) || "");
+    const tr = override ? null : (await facts(t)).tracking;
+    const selector = override || (tr && tr.remoteBranch !== tr.branch ? tr.remoteBranch : "");
+    const r = await exec(t, "gh", ["pr", "view", ...(selector ? [selector] : []), "--json", fields], 30000);
+    if (r.code !== 0) throw new Error(String(r.stderr || "gh exited with " + r.code).slice(0, 1500));
+    return JSON.parse(r.stdout) as T;
   }
   const key = (t: Target) => JSON.stringify([t.id, t.hostId, t.path, t.address]);
   const overrideKey = (t: Target) => t.address ?
@@ -357,16 +371,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!snapshot.files.some(f => f.path === file.path && f.group === file.group && f.status === file.status && f.oldPath === file.oldPath)) throw new Error("File changed; refresh and select it again");
   }
   orca.panels.handle("patch", async ({ target: expected, file }) => {
-    const t = await validate(expected, true);
+    const t = await validate(expected);
     if (t.address) return readRemote(t, { kind: "patch", file });
     await validateFile(t, file);
     return patch(t.path, file);
   });
   orca.panels.handle("open", async ({ target: expected, file }) => {
-    const t = await validate(expected, true);
+    const t = await validate(expected);
     if (t.address) {
       await readRemote(t, { kind: "open", file });
-      await validate(t, true);
+      await validate(t);
       return orca.host.call("editor.open", { workspaceId: t.id, path: file.path });
     }
     await validateFile(t, file);
@@ -441,19 +455,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (cleanTitle.length > 256) throw new Error("Keep the title under 256 characters");
     if (String(body).length > 20000) throw new Error("Keep the description under 20,000 characters");
     if (!/^[A-Za-z0-9._\/-]{1,200}$/.test(cleanBase) || cleanBase.startsWith("-")) throw new Error("Enter a valid base branch name");
-    const branch = (await git(t.path, ["branch", "--show-current"])).trim();
+    const f = await facts(t), branch = f.branch;
     if (!branch) throw new Error("HEAD is detached; check out a branch first");
     if (/^(main|master)$/.test(branch)) throw new Error("Pull requests from " + branch + " are turned off");
-    const upstream = (await git(t.path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).catch(() => "")).trim();
-    if (!upstream) throw new Error("Publish the branch first");
+    if (!f.upstream) throw new Error("Publish the branch first");
     // The PR's head is the branch on GitHub, which a renamed local branch doesn't share its name with.
-    const head = (await tracking(t.path).catch(() => null))?.remoteBranch || branch;
+    const head = f.tracking?.remoteBranch || branch;
     if (/^(main|master)$/.test(head)) throw new Error("Pull requests from " + head + " are turned off");
     const args = ["pr", "create", "--head", head, "--base", cleanBase, "--title", cleanTitle, "--body", String(body), ...(draft ? ["--draft"] : [])];
     const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: (draft ? "Create draft PR: " : "Create PR: ") + cleanTitle.slice(0, 80), startedAt: Date.now(), state: "working" };
     await remember(t.id, r);
     try {
-      const result = await run("gh", args, t.path, { timeout: 60000 });
+      const result = await exec(t, "gh", args, 60000);
       const output = result.stdout + result.stderr;
       const url = /https:\/\/github\.com\/[^\s]+\/pull\/\d+/.exec(output)?.[0];
       const ok = result.code === 0;
@@ -475,24 +488,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     const t = await validate(expected);
     if (!["push", "pull", "publish", "merge", "rebase", "abort"].includes(action)) throw new Error("Unknown sync action");
     if (syncing.has(t.id)) throw new Error("A Git run is already going for this workspace");
-    const branch = (await git(t.path, ["branch", "--show-current"])).trim();
-    const upstream = (await git(t.path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).catch(() => "")).trim();
+    const f = await facts(t), branch = f.branch, upstream = f.upstream;
     const base = action === "merge" || action === "rebase" ? cache.get(key(t))?.changes?.base || "" : "";
-    const op = action === "abort" ? await operation(t.path).catch(() => undefined) : undefined;
-    const plan = syncPlan(action, branch, upstream, upstream ? await tracking(t.path).catch(() => null) : null, base, op);
+    const plan = syncPlan(action, branch, upstream, upstream ? f.tracking : null, base, action === "abort" ? f.operation : undefined);
     if ("refuse" in plan) throw new Error(plan.refuse);
     if (base) {
       // Git refuses a rebase with local changes and a merge can trip over them; ask for a clean tree up front.
-      if ((await git(t.path, ["status", "--porcelain", "--untracked-files=no"])).trim()) throw new Error("Commit or stash your changes before you " + action);
+      if (f.dirty) throw new Error("Commit or stash your changes before you " + action);
       // Bring the base up to date first (origin/main -> git fetch origin main); a failed fetch uses what's there.
       const m = /^([^/]+)\/(.+)$/.exec(base);
-      if (m) await run("git", ["-c", "core.fsmonitor=false", "fetch", "--no-tags", m[1], m[2]], t.path, { timeout: 60000 }).catch(() => undefined);
+      if (m) await exec(t, "git", ["-c", "core.fsmonitor=false", "fetch", "--no-tags", m[1], m[2]], 60000).catch(() => undefined);
     }
     const r: Record_ = { terminalId: "git:" + Date.now(), agent: "git", label: plan.label, startedAt: Date.now(), state: "working" };
     syncing.add(t.id);
     await remember(t.id, r);
     try {
-      const result = await run("git", ["-c", "core.fsmonitor=false", ...plan.args], t.path, { timeout: 120000, cap: 1048576 });
+      const result = await exec(t, "git", ["-c", "core.fsmonitor=false", ...plan.args], 120000);
       const lines = cleanOutput(("$ git " + plan.args.join(" ") + "\n" + result.stdout + result.stderr).split("\n"));
       const ok = result.code === 0;
       const summary = ok ? syncSummary(action, result.stdout + result.stderr, branch) : syncFailure(action, result.stderr || result.stdout);
@@ -542,7 +553,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   });
   orca.panels.handle("launchAgent", async (request) => {
     const t = await validate(request.target);
-    const branch = (await git(t.path, ["branch", "--show-current"])).trim();
+    const branch = t.address ? cache.get(key(t))?.changes?.branch || (await facts(t)).branch : (await git(t.path, ["branch", "--show-current"])).trim();
     const { agent, model } = (await routes())[groupOf(request.action)];
     const prompt = agentPrompt(request, branch, promptContext(cache.get(key(t)), request.action));
     const pending = model ? { workspaceId: t.id, agent, model, until: Date.now() + 15000 } : null;
@@ -560,7 +571,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   });
   // Steps of a GitHub Actions job, fetched when a check row is expanded. Only jobs listed in this workspace's PR.
   orca.panels.handle("steps", async ({ target: expected, url }) => {
-    const t = await validate(expected, true);
+    const t = await validate(expected);
     const s = cache.get(key(t));
     const known = [...(s?.pr?.statusCheckRollup || []), ...(s?.runs || [])].some(c => c.detailsUrl === url);
     if (!known) throw new Error("That check isn't on this workspace's pull request; refresh and try again");
@@ -572,13 +583,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle("merge", async ({ target: expected, url, number, method, headRefOid }) => {
     const t = await validate(expected);
     if (!["merge", "squash", "rebase"].includes(method)) throw new Error("Unknown merge method");
-    const override = String(await orca.storage.get("pr:" + t.id) || "");
-    const selector = override || await prBranch(t.path);
-    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,headRefOid,state"], t.path)) as { number: number; url: string; headRefOid: string; state: string };
+    const current = await currentPr<{ number: number; url: string; headRefOid: string; state: string }>(t, "number,url,headRefOid,state");
     if (current.url !== url || current.number !== number) throw new Error("This workspace's pull request changed; refresh and try again");
     if (current.state !== "OPEN") throw new Error("Pull request #" + number + " is no longer open");
     if (current.headRefOid !== headRefOid) throw new Error("New commits were pushed to #" + number + "; refresh and review them before merging");
-    await command("gh", ["pr", "merge", url, "--" + method, "--match-head-commit", headRefOid], t.path);
+    const merged = await exec(t, "gh", ["pr", "merge", url, "--" + method, "--match-head-commit", headRefOid], 60000);
+    if (merged.code !== 0) throw new Error(String(merged.stderr || "gh pr merge exited with " + merged.code).slice(0, 1500));
     cache.delete(key(t));
     return { merged: true as const };
   });
@@ -586,16 +596,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   // one, targets it by URL, and lists the run in the footer like Create PR.
   orca.panels.handle("markReady", async ({ target: expected, pr }) => {
     const t = await validate(expected);
-    const override = String(await orca.storage.get("pr:" + t.id) || "");
-    const selector = override || await prBranch(t.path);
-    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state,isDraft"], t.path)) as { number: number; url: string; state: string; isDraft: boolean };
+    const current = await currentPr<{ number: number; url: string; state: string; isDraft: boolean }>(t, "number,url,state,isDraft");
     if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
     if (current.state !== "OPEN") throw new Error("Pull request #" + pr + " is no longer open");
     if (!current.isDraft) return { ok: true, summary: "#" + pr + " is already ready for review" };
     const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: "Mark #" + pr + " ready for review", startedAt: Date.now(), state: "working" };
     await remember(t.id, r);
     try {
-      const result = await run("gh", ["pr", "ready", current.url], t.path, { timeout: 60000 });
+      const result = await exec(t, "gh", ["pr", "ready", current.url], 60000);
       const output = result.stdout + result.stderr, ok = result.code === 0;
       const summary = ok ? "#" + pr + " is ready for review" : (output.trim().split("\n").filter(Boolean).pop() || "gh pr ready failed").slice(0, 200);
       await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr ready " + pr + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
@@ -611,15 +619,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   // markReady; the branch is kept.
   orca.panels.handle("closePr", async ({ target: expected, pr }) => {
     const t = await validate(expected);
-    const override = String(await orca.storage.get("pr:" + t.id) || "");
-    const selector = override || await prBranch(t.path);
-    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state"], t.path)) as { number: number; url: string; state: string };
+    const current = await currentPr<{ number: number; url: string; state: string }>(t, "number,url,state");
     if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
     if (current.state !== "OPEN") return { ok: true, summary: "#" + pr + " is already " + current.state.toLowerCase() };
     const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: "Close #" + pr, startedAt: Date.now(), state: "working" };
     await remember(t.id, r);
     try {
-      const result = await run("gh", ["pr", "close", current.url], t.path, { timeout: 60000 });
+      const result = await exec(t, "gh", ["pr", "close", current.url], 60000);
       const output = result.stdout + result.stderr, ok = result.code === 0;
       const summary = ok ? "Closed #" + pr : (output.trim().split("\n").filter(Boolean).pop() || "gh pr close failed").slice(0, 200);
       await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr close " + pr + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
@@ -640,15 +646,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (title !== undefined && !title) throw new Error("The title can't be empty");
     const what = title !== undefined ? "Rename" : "Edit the description of";
     const args = [...(title !== undefined ? ["--title", title] : []), ...(body !== undefined ? ["--body", body] : [])];
-    const override = String(await orca.storage.get("pr:" + t.id) || "");
-    const selector = override || await prBranch(t.path);
-    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,url,state"], t.path)) as { number: number; url: string; state: string };
+    const current = await currentPr<{ number: number; url: string; state: string }>(t, "number,url,state");
     if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
     if (current.state !== "OPEN") throw new Error("Pull request #" + pr + " is no longer open");
     const r: Record_ = { terminalId: "gh:" + Date.now(), agent: "gh", label: what + " #" + pr, startedAt: Date.now(), state: "working" };
     await remember(t.id, r);
     try {
-      const result = await run("gh", ["pr", "edit", current.url, ...args], t.path, { timeout: 60000 });
+      const result = await exec(t, "gh", ["pr", "edit", current.url, ...args], 60000);
       const output = result.stdout + result.stderr, ok = result.code === 0;
       const summary = ok ? (title !== undefined ? "Renamed #" : "Updated the description of #") + pr : (output.trim().split("\n").filter(Boolean).pop() || "gh pr edit failed").slice(0, 200);
       await remember(t.id, { ...r, state: ok ? "done" : "failed", endedAt: Date.now(), lines: [...cleanOutput(("$ gh pr edit " + pr + " --title" + "\n" + output).split("\n")), "", (ok ? "✓ " : "✗ ") + summary] });
@@ -664,7 +668,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   // changes or commits the merged PR doesn't contain, then removes the worktree with Orca's own CLI (no plugin API for
   // it yet), running the repo's archive hooks; a failed hook blocks the removal. --delete-branch only deletes the local branch when Orca can prove it's merged; the remote branch is kept.
   orca.panels.handle("deleteWorkspace", async ({ target: expected, pr }) => {
-    const t = await validate(expected);
+    const t = await validate(expected, true);
     const override = String(await orca.storage.get("pr:" + t.id) || "");
     const selector = override || await prBranch(t.path);
     const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,state,headRefOid"], t.path)) as { number: number; state: string; headRefOid: string };
@@ -690,7 +694,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   // so fetch the same avatar (small, cached per owner) and hand it to the panel as a data URL.
   const avatars = new Map<string, string | null>();
   orca.panels.handle("projectIcon", async ({ target: expected }) => {
-    const t = await validate(expected, true);
+    const t = await validate(expected);
     const remote = t.address ? cache.get(key(t))?.changes?.repoUrl || "" :
       (await git(t.path, ["remote", "get-url", "origin"]).catch(() => "")).trim();
     const owner = /github\.com[:/]([A-Za-z0-9-]{1,39})\//.exec(remote)?.[1];
@@ -713,7 +717,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   // linked issue's title from Orca's references, else a descriptive branch name, else the newest commit subject since
   // the base. Orca's own automatic naming only follows the branch.
   orca.panels.handle("autoName", async ({ target: expected }) => {
-    const t = await validate(expected);
+    const t = await validate(expected, true);
     const snap = cache.get(key(t));
     let title: string | null = null;
     let pr = snap?.pr;
@@ -749,7 +753,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { name: result.name };
   });
   orca.panels.handle("configure", async ({ target: t, url }) => {
-    await validate(t, true);
+    await validate(t);
     if (url && !/^https:\/\/github.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(url)) throw new Error("Enter a github.com pull request URL or leave empty");
     await orca.storage.set(overrideKey(t), url);
     cache.delete(key(t));

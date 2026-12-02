@@ -41,7 +41,7 @@ Screenshots use sample data.
 
 - The plugin runs as a trusted worker. It uses local Git and your signed-in GitHub CLI. Actions that change your branch or PR start from the panel controls.
 - Agent actions require an agent Orca can launch, such as Claude Code or Codex. The activity footer reads and replies only in sessions the panel starts.
-- The macOS panel reads worktrees on this Mac and verified macOS or Linux worktrees on SSH and paired Orca hosts. The owning host needs Node.js 18+ and Git for remote reads, and its own signed-in `gh` for PR data. The panel shows remote Git and PR data in read-only mode. Use **Refresh remote workspace** to read it on demand.
+- The macOS panel reads worktrees on this Mac and verified macOS or Linux worktrees on SSH and paired Orca hosts. The owning host needs Node.js 18+ and Git for remote reads, and its own signed-in `gh` for PR data. Push, pull, publish, merge and rebase, PR actions, and agent hand-offs run on the owning host through Orca. Deleting the workspace and regenerating its name stay with the host's own Orca session. Use the refresh button next to the list toggle to read the remote workspace on demand.
 
 <details>
 <summary>Develop and release</summary>

@@ -125,7 +125,6 @@ export function prEmpty(s: Snapshot): Empty | null {
   if (/gh auth login|not logged in|authentication|HTTP 401/i.test(error)) return { title: "Not signed in to GitHub", body: "Run gh auth login in a terminal, then refresh.", action: { label: "Refresh", does: "refresh" } };
   if (/no git remotes|none of the git remotes|not a github|could not determine base repo/i.test(error)) return { title: "No GitHub remote", body: "This repository has no GitHub remote, so there's no pull request to show." };
   if (/no pull requests found/i.test(error)) {
-    if (s.target?.address) return { icon: "pr", title: "No pull request", body: "GitHub has no pull request for this branch.", action: { label: "Link a pull request", does: "link-pr" } };
     // Like the stock PR tab: uncommitted work first, then publishing (done from the sync bar), then creating the PR.
     // Every no-PR state is titled "No pull request" with the PR icon, so the section reads as the PR area; the body
     // says exactly what's in the way, with counts, so it never reads as stale.
