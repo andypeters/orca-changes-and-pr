@@ -1,6 +1,6 @@
 # Changes and PR changelog
 
-## Unreleased
+## 0.4.0
 
 - Run Git sync, pull request actions, renames, and agent hand-offs on SSH and paired Orca worktrees instead of showing them read-only.
 - Move Refresh remote workspace into the filter row next to the list toggle and drop the read-only label.

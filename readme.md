@@ -12,7 +12,7 @@ Requires **Orca 1.4.282+ on macOS** and **Git 2.38+**. For GitHub checks and pul
 2. Use the release URL below.
 
    ```text
-   https://github.com/andypeters/orca-changes-and-pr#v0.3.0
+   https://github.com/andypeters/orca-changes-and-pr#v0.4.0
    ```
 
 3. Review and approve the requested access, then open **Changes and PR** from the plugin picker in the right sidebar.
