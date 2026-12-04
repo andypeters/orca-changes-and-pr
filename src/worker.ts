@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROUTE_GROUPS, groupOf, resolveRoutes, discoverAgents, modelLabel, withModel, MODEL_FLAG_AGENTS } from "./agents";
-import { changes, patch, safePath, git, run, prBranch, facts as localFacts } from "./git";
+import { changes, patch, safePath, git, run, facts as localFacts } from "./git";
 import { pullRequest, jobSteps, readPullRequest } from "./github";
 import { checkState, checkTone } from "./view";
 import { command } from "./git";
@@ -668,26 +668,29 @@ export default function activate(orca: OrcaWorkerApi): void {
   // changes or commits the merged PR doesn't contain, then removes the worktree with Orca's own CLI (no plugin API for
   // it yet), running the repo's archive hooks; a failed hook blocks the removal. --delete-branch only deletes the local branch when Orca can prove it's merged; the remote branch is kept.
   orca.panels.handle("deleteWorkspace", async ({ target: expected, pr }) => {
-    const t = await validate(expected, true);
-    const override = String(await orca.storage.get("pr:" + t.id) || "");
-    const selector = override || await prBranch(t.path);
-    const current = JSON.parse(await command("gh", ["pr", "view", ...(selector ? [selector] : []), "--json", "number,state,headRefOid"], t.path)) as { number: number; state: string; headRefOid: string };
+    const t = await validate(expected);
+    const current = await currentPr<{ number: number; state: string; headRefOid: string }>(t, "number,state,headRefOid");
     if (current.number !== pr) throw new Error("This workspace's pull request changed; refresh and try again");
     if (current.state !== "MERGED") throw new Error("Pull request #" + pr + " isn't merged");
-    const dirty = (await git(t.path, ["status", "--porcelain", "--untracked-files=normal"])).trim();
-    if (dirty) throw new Error("This worktree has uncommitted changes; commit or discard them first");
-    const head = (await git(t.path, ["rev-parse", "HEAD"])).trim();
+    const { dirtyAll, head } = await facts(t);
+    if (dirtyAll) throw new Error("This worktree has uncommitted changes; commit or discard them first");
+    if (!head) throw new Error("Couldn't read this worktree's current commit");
     if (head !== current.headRefOid) {
-      const inPr = await run("git", ["merge-base", "--is-ancestor", "HEAD", current.headRefOid], t.path).then(r => r.code === 0, () => false);
+      const inPr = await exec(t, "git", ["merge-base", "--is-ancestor", head, current.headRefOid]).then(r => r.code === 0, () => false);
       if (!inPr) throw new Error("This branch has commits that aren't in #" + pr + "; push them to a new PR or drop them first");
     }
-    const bin = ["/Applications/Orca.app/Contents/Resources/bin/orca"].find(p => existsSync(p)) || "orca";
-    const out = await run(bin, ["worktree", "rm", "--worktree", "path:" + t.path, "--delete-branch", "--run-hooks", "--json"], homedir(), { timeout: 60000 });
+    await validate(expected);
+    const bin = process.env.ORCA_CLI_COMMAND || ["/Applications/Orca.app/Contents/Resources/bin/orca"].find(p => existsSync(p)) || "orca";
+    // A remote worktree is removed by the Orca that owns it, named by the address Orca verified for it.
+    const where = t.address ? ["--environment", t.address.environment, "--worktree", t.address.worktree] : ["--worktree", "path:" + t.path];
+    const out = await run(bin, ["worktree", "rm", ...where, "--delete-branch", "--run-hooks", "--json"], homedir(), { timeout: t.address ? 90000 : 60000 })
+      .catch(error => { throw new Error("Orca didn't confirm the removal, and may still be finishing it: " + message(error)); });
     if (out.code !== 0) {
       const msg = (() => { try { return (JSON.parse(out.stdout) as { error?: { message?: string } }).error?.message; } catch { return ""; } })();
       const hook = /worktree_archive_hook_failed/.test(out.stdout) ? "The repository's archive hook failed, so nothing was removed. " : "";
       throw new Error(hook + "Orca couldn't remove the workspace: " + (msg || out.stderr || "exit " + out.code).slice(0, 500));
     }
+    cache.delete(key(t));
     return { removed: true as const };
   });
   // Project icon: Orca uses the GitHub owner's avatar for GitHub repositories but doesn't expose its icon to plugins,

@@ -1699,7 +1699,7 @@ function syncBar(c: Snapshot["changes"]) {
   all.push({ action: "rebase-base", label: "Rebase onto " + base, icon: "rebase", what: "rebase " + c.branch + " onto " + base, idle: wait || noBase || (c.behind ? "" : "Already up to date with " + base), hint: (predicted ? "Will stop on conflicts in " + count(predicted.files.length || 1) + ". " : "") + (published ? "Rewrites this branch's commits; pushing afterwards needs a force push, which the panel won't do." : "") });
   // Delete Workspace closes out the branch once its PR is merged; listed (greyed) before then so it's discoverable.
   const merged = data.pr?.state === "MERGED" ? data.pr : undefined;
-  all.push({ action: "delete", label: "Delete Workspace", icon: "trash", danger: true, what: "delete this workspace", idle: wait || (data.target?.address ? "Delete remote workspaces from their own Orca session" : merged ? "" : "Available once the pull request is merged"), hint: "Removes this workspace and its worktree with Orca, once nothing is uncommitted and every commit is in the merged PR. The remote branch is kept." });
+  all.push({ action: "delete", label: "Delete Workspace", icon: "trash", danger: true, what: "delete this workspace", idle: wait || (merged ? "" : "Available once the pull request is merged"), hint: "Removes this workspace and its worktree with Orca, once nothing is uncommitted and every commit is in the merged PR. The remote branch is kept." });
   const pick = (a: SyncAction["action"]) => all.find(x => x.action === a && !x.idle);
   // Diverged: commits to push and to pull at once, usually a commit amended or rebased after it was pushed. Pull would
   // merge the stale copy back in and Push would be rejected, so neither takes the main button.
@@ -1759,7 +1759,7 @@ async function deleteWorkspace(pr: number) {
   if (!t || launching.has("delete")) return;
   launching.add("delete"); render(true);
   // On success Orca moves to another workspace, so no notice: it would only show up there.
-  try { await orca.plugin.request("deleteWorkspace", { target: t, pr }); }
+  try { await orca.plugin.request("deleteWorkspace", { target: t, pr }, { timeoutMs: 120000 }); }
   catch (e) { showNotice("danger", reason(e)); }
   finally { launching.delete("delete"); render(true); void refresh(false, true); }
 }

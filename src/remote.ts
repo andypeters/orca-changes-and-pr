@@ -30,8 +30,8 @@ const cli = () => process.env.ORCA_CLI_COMMAND || (process.env.ORCA_DEV_REPO_ROO
 
 async function orca<T>(environment: string | null, args: string[]) {
   const output = await run(cli(), [...(environment === null ? [] : ["--environment", environment]), ...args, "--json"], homedir(), { timeout: 12000, ...(environment === null ? { env: { ORCA_ENVIRONMENT: "", ORCA_PAIRING_CODE: "" } } : {}) });
-  const reply = JSON.parse(output.stdout) as { ok: boolean; result: T; error?: { message?: string } };
-  if (!reply.ok || output.code) throw new Error(reply.error?.message || "Orca could not reach the workspace");
+  const reply = JSON.parse(output.stdout) as { ok: boolean; result: T; error?: { code?: string; message?: string } };
+  if (!reply.ok || output.code) throw Object.assign(new Error(reply.error?.message || "Orca could not reach the workspace"), { code: reply.error?.code });
   return reply.result;
 }
 
@@ -109,12 +109,30 @@ async function remoteProgram() {
       const payload = gzipSync(JSON.stringify(result, (key, value) => key === "avatar" ? undefined : value)).toString("base64");
       if (payload.length > 240000) {
         console.log(marker + ":large");
+        setTimeout(() => {}, 30000);
         return;
       }
       for (let n = 0; n < payload.length; n += 512) console.log(marker + ":" + n + ":" + payload.slice(n, n + 512));
       console.log(marker + ":end");
+      // Stay up so the panel can read the output. It normally closes this terminal first; if it can't, exiting does.
+      setTimeout(() => {}, 30000);
     })().catch(() => process.exitCode = 1);
   `;
+}
+
+// Orca has no way to run a command on another host without a terminal, and every terminal in a worktree becomes a tab
+// in its main area. Paired hosts run ours in their floating workspace instead, which no worktree shows. SSH worktrees
+// have no floating workspace of their own (Orca's is on this Mac), so theirs still open in the worktree.
+const FLOATING = "id:global-floating-terminal";
+async function openTerminal(address: Address, command: string) {
+  const create = (worktree: string) => orca<{ terminal: { handle: string } }>(address.environment,
+    ["terminal", "create", "--worktree", worktree, "--title", "Changes and PR", "--command", command]);
+  if (address.environment === "local") return create(address.worktree);
+  // Only a host that doesn't know the floating workspace falls back; any other failure may have opened a terminal.
+  return create(FLOATING).catch(error => {
+    if (error.code === "selector_not_found" || error.message === "selector_not_found") return create(address.worktree);
+    throw error;
+  });
 }
 
 export async function readRemote<K extends Request["kind"]>(target: Target, request: Extract<Request, { kind: K }> & { kind: K }): Promise<Results[K]> {
@@ -126,15 +144,16 @@ export async function readRemote<K extends Request["kind"]>(target: Target, requ
   const encoded = gzipSync(source).toString("base64");
   // Only plugin-owned code and JSON literals are transported. Base64 uses no shell metacharacters.
   const bootstrap = `eval(require("node:zlib").gunzipSync(Buffer.from(process.argv[1],"base64")).toString())`;
-  const { terminal } = await orca<{ terminal: { handle: string } }>(address.environment,
-    ["terminal", "create", "--worktree", address.worktree, "--title", "Changes and PR read",
-      "--command", "node -e '" + bootstrap + "' '" + encoded + "'"]);
+  // cd first, so version managers and Git hooks see the worktree's tools. exec makes the terminal end with Node, so one
+  // whose close never arrives (a timeout, or Orca stopping this worker) doesn't stay behind. Without Node the message has
+  // to wait to be read; printf builds it so the echoed command line can't be taken for it.
+  const { terminal } = await openTerminal(address, "cd '" + target.path.replace(/'/g, "'\\''") + "'; command -v node >/dev/null || sh -c 'printf \"node: not %s\\\\n\" found; sleep 30'; exec node -e '" + bootstrap + "' '" + encoded + "'");
   try {
     const deadline = Date.now() + ("timeout" in request ? Number(request.timeout) + 30000 : 45000);
     let cursor: number | null = 0;
     let payload = "";
     while (Date.now() < deadline) {
-      const reply: { terminal: { tail: string[]; nextCursor: number | null; limited?: boolean } } = await orca(
+      const reply: { terminal: { status?: string; tail: string[]; nextCursor: number | null; limited?: boolean } } = await orca(
         address.environment, ["terminal", "read", "--terminal", terminal.handle, "--limit", "1000",
           ...(cursor === null ? [] : ["--cursor", String(cursor)])]);
       const output = reply.terminal;
@@ -156,12 +175,13 @@ export async function readRemote<K extends Request["kind"]>(target: Target, requ
         }
         payload += part[2];
       }
+      if (output.status === "exited") throw new Error("The remote command ended before it replied");
       if (output.nextCursor === null) payload = "";
       cursor = output.nextCursor;
       if (!output.limited) await new Promise(resolve => setTimeout(resolve, 750));
     }
     throw new Error("Orca timed out reading the remote workspace");
   } finally {
-    await orca(address.environment, ["terminal", "close", "--terminal", terminal.handle]).catch(() => undefined);
+    await orca(address.environment, ["terminal", "close", "--terminal", terminal.handle, "--tab"]).catch(() => undefined);
   }
 }
