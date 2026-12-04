@@ -12,7 +12,7 @@ Requires **Orca 1.4.282+ on macOS** and **Git 2.38+**. For GitHub checks and pul
 2. Use the release URL below.
 
    ```text
-   https://github.com/andypeters/orca-changes-and-pr#v0.4.0
+   https://github.com/andypeters/orca-changes-and-pr#v0.5.0
    ```
 
 3. Review and approve the requested access, then open **Changes and PR** from the plugin picker in the right sidebar.
@@ -41,7 +41,7 @@ Screenshots use sample data.
 
 - The plugin runs as a trusted worker. It uses local Git and your signed-in GitHub CLI. Actions that change your branch or PR start from the panel controls.
 - Agent actions require an agent Orca can launch, such as Claude Code or Codex. The activity footer reads and replies only in sessions the panel starts.
-- The macOS panel reads worktrees on this Mac and verified macOS or Linux worktrees on SSH and paired Orca hosts. The owning host needs Node.js 18+ and Git for remote reads, and its own signed-in `gh` for PR data. Push, pull, publish, merge and rebase, PR actions, and agent hand-offs run on the owning host through Orca. Deleting the workspace and regenerating its name stay with the host's own Orca session. Use the refresh button next to the list toggle to read the remote workspace on demand.
+- The macOS panel reads worktrees on this Mac and verified macOS or Linux worktrees on SSH and paired Orca hosts. The owning host needs Node.js 18+ and Git for remote reads, and its own signed-in `gh` for PR data. Push, pull, publish, merge and rebase, PR actions, agent hand-offs, and deleting a merged workspace run on the owning host through Orca. Regenerating the workspace name stays with the host's own Orca session. Orca can only run these in a terminal: paired hosts use their floating workspace, so no tab opens in yours, while SSH worktrees briefly show a "Changes and PR" tab. Use the refresh button next to the list toggle to read the remote workspace on demand.
 
 <details>
 <summary>Develop and release</summary>
